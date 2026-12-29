@@ -1,0 +1,14 @@
+{
+  "city": "haiphong", "bbox": [20.65, 106.5, 20.97, 106.85], "src": "press", "ascii": true,
+  "source": "Công an TP Hải Phòng, theo Lao Động 17/09/2025 (bản tiếng Anh nên tên không dấu)",
+  "url": "https://news.laodong.vn/giao-thong/chi-tiet-30-diem-phat-nguoi-vi-pham-giao-thong-qua-camera-o-hai-phong-1576092.ldo",
+  "kind": "redLightCamera",
+  "active": [
+    "Lach Tray - Nguyen Binh", "Lach Tray - Nguyen Binh Khiem", "Lach Tray - An Da - Dinh Dong", "Lach Tray - Le Loi", "Cau Dat - Luong Khanh Thien",
+    "Cau Dat - Tran Phu", "Hoang Van Thu - Quang Trung", "Hoang Van Thu - Tran Quang Khai", "Hoang Van Thu - Dien Bien Phu", "Hoang Van Thu - Nguyen Tri Phuong",
+    "Me Linh - Nguyen Duc Canh", "Me Linh - Hai Ba Trung", "Me Linh - To Hieu", "To Hieu - Cat Cut", "To Hieu - Tran Nguyen Han",
+    "Nguyen Duc Canh - Tran Nguyen Han", "Nguyen Van Linh - Vo Nguyen Giap", "Vo Nguyen Giap - Bui Vien", "Le Hong Phong - Nguyen Binh Khiem", "Tran Nguyen Han - Nguyen Cong Hoa",
+    "Tran Phu - Dien Bien Phu", "DT353 - DT363", "Ton Duc Thang - Hung Vuong", "Le Thanh Tong - Da Nang", "VSIP Industrial Park Gate - DT359",
+    "DT351 - Nguyen Truong To", "Truong Chinh - Nguyen Truong To", "Phan Dang Luu - Hoang Quoc Viet", "Le Lai - Le Thanh Tong", "Lien Phuong - Bui Vien"
+  ]
+}

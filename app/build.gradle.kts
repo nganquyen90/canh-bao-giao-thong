@@ -1,0 +1,57 @@
+import java.util.Base64
+
+plugins { id("com.android.application") }
+
+// Địa chỉ gói dữ liệu: mặc định là bản phát hành "data" của chính kho GitHub đang build.
+val dataUrl: String = System.getenv("DATA_URL")
+    ?: System.getenv("GITHUB_REPOSITORY")?.let { "https://github.com/$it/releases/download/data" }
+    ?: ""
+val keystore: String? = System.getenv("KEYSTORE_BASE64")?.ifBlank { null }
+
+android {
+    namespace = "vn.canhbao"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "vn.canhbao"
+        minSdk = 28 // Android Auto cần Android 9 trở lên
+        targetSdk = 36
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = "1.0.$versionCode"
+        buildConfigField("String", "DATA_URL", "\"$dataUrl\"")
+    }
+    buildFeatures { buildConfig = true }
+
+    signingConfigs {
+        if (keystore != null) create("own") {
+            val f = layout.buildDirectory.file("own.jks").get().asFile
+            f.parentFile.mkdirs()
+            f.writeBytes(Base64.getMimeDecoder().decode(keystore))
+            storeFile = f
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("KEY_ALIAS")
+            keyPassword = System.getenv("KEY_PASSWORD") ?: System.getenv("KEYSTORE_PASSWORD")
+        }
+    }
+    buildTypes {
+        debug { if (keystore != null) signingConfig = signingConfigs.getByName("own") }
+        release {
+            isMinifyEnabled = false
+            if (keystore != null) signingConfig = signingConfigs.getByName("own")
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    androidResources { noCompress += "zip" }
+    testOptions { unitTests.all { it.systemProperty("dataZip", rootProject.file("dist/vn-data.zip").path) } }
+}
+
+dependencies {
+    implementation("androidx.car.app:app:1.8.0")
+    implementation("androidx.car.app:app-projected:1.8.0")
+    implementation("androidx.core:core:1.17.0")
+    implementation("androidx.work:work-runtime:2.11.0")
+    testImplementation("junit:junit:4.13.2")
+}

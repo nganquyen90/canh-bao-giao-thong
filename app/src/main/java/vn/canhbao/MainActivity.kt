@@ -1,0 +1,215 @@
+package vn.canhbao
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.os.Build
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import vn.canhbao.core.DriveState
+import vn.canhbao.core.Kind
+import vn.canhbao.core.Vehicle
+import vn.canhbao.data.DataStore
+import vn.canhbao.data.Prefs
+import vn.canhbao.data.UpdateWorker
+import vn.canhbao.data.UserPoints
+import vn.canhbao.drive.DriveHub
+import vn.canhbao.drive.DriveService
+import vn.canhbao.ui.HudRenderer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.concurrent.thread
+
+class MainActivity : Activity(), DriveHub.Listener {
+    private lateinit var hud: HudView
+    private lateinit var toggle: Button
+    private lateinit var prefs: Prefs
+    private val dp get() = resources.displayMetrics.density
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        prefs = Prefs(this)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        hud = HudView(this)
+        toggle = button("Bắt đầu") { if (DriveService.running) stopDriving() else startDriving() }
+        val bar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            setPadding(px(8), px(6), px(8), px(6))
+            addView(toggle, weight())
+            addView(button("Báo điểm") { reportDialog() }, weight())
+            addView(button("Cài đặt") { settingsDialog() }, weight())
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(hud, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(bar)
+            // Android 15 vẽ tràn viền: chừa thanh trạng thái và thanh điều hướng.
+            setOnApplyWindowInsetsListener { v, i ->
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val s = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                    v.setPadding(s.left, s.top, s.right, s.bottom)
+                } else {
+                    @Suppress("DEPRECATION")
+                    v.setPadding(i.systemWindowInsetLeft, i.systemWindowInsetTop, i.systemWindowInsetRight, i.systemWindowInsetBottom)
+                }
+                i
+            }
+        }
+        setContentView(root)
+        UpdateWorker.schedule(this)
+        thread { DataStore.open(applicationContext) }
+        if (!prefs.acceptedNotice) notice() else startDriving()
+    }
+
+    override fun onStart() { super.onStart(); DriveHub.addListener(this) }
+    override fun onStop() { DriveHub.removeListener(this); super.onStop() }
+
+    override fun onState(state: DriveState) {
+        hud.state = state
+        hud.idle = !DriveHub.running
+        hud.invalidate()
+        toggle.text = if (DriveService.running) "Dừng" else "Bắt đầu"
+    }
+
+    private fun notice() {
+        AlertDialog.Builder(this).setTitle("Trước khi dùng").setCancelable(false)
+            .setMessage(
+                "App nhắc theo dữ liệu bản đồ mở và danh sách camera đã công bố. Dữ liệu không đầy đủ: nhiều camera và biển báo chưa có, " +
+                    "mức ghi \"ước lượng\" là app suy ra từ loại đường.\n\nBiển báo và hiệu lệnh ngoài đường luôn đúng hơn app. " +
+                    "Hãy thao tác khi xe đã dừng.",
+            )
+            .setPositiveButton("Đã hiểu") { _, _ -> prefs.acceptedNotice = true; startDriving() }.show()
+    }
+
+    // ---------- Chạy / dừng ----------
+    private fun startDriving() {
+        if (!DriveHub.hasPermission(this)) {
+            val need = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            if (Build.VERSION.SDK_INT >= 33) need += Manifest.permission.POST_NOTIFICATIONS
+            requestPermissions(need.toTypedArray(), 1)
+            return
+        }
+        if (!DriveService.start(this)) toast("Máy không cho chạy nền, hãy mở lại app")
+    }
+
+    private fun stopDriving() { DriveService.stop(this) }
+
+    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
+        super.onRequestPermissionsResult(code, p, r)
+        val i = p.indexOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (i >= 0 && r[i] == PackageManager.PERMISSION_GRANTED) startDriving()
+        else toast("Cần quyền vị trí chính xác. Bật trong Cài đặt của máy, mục quyền của app.")
+    }
+
+    // ---------- Báo điểm ----------
+    private fun reportDialog() {
+        val kinds = listOf(Kind.SPEED_CAMERA, Kind.RED_LIGHT_CAMERA, Kind.TRAFFIC_CAMERA, Kind.NO_LEFT, Kind.NO_RIGHT, Kind.NO_UTURN, Kind.NO_CAR, Kind.NO_STOPPING)
+        AlertDialog.Builder(this).setTitle("Lưu điểm tại vị trí xe")
+            .setItems(kinds.map { it.label }.toTypedArray()) { _, i ->
+                val r = DriveHub.report(kinds[i])
+                toast(if (r != null) "Đã lưu: $r" else "Chưa có GPS, chưa lưu được")
+            }
+            .setNeutralButton("Xoá điểm vừa lưu") { _, _ -> toast(if (DriveHub.undoReport()) "Đã xoá" else "Không có điểm nào để xoá") }
+            .setNegativeButton("Đóng", null).show()
+    }
+
+    // ---------- Cài đặt ----------
+    private fun settingsDialog() {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(20), px(8), px(20), px(8)) }
+        fun title(s: String) = col.addView(TextView(this).apply { text = s; textSize = 14f; alpha = 0.7f; setPadding(0, px(14), 0, px(2)) })
+        fun check(s: String, get: () -> Boolean, set: (Boolean) -> Unit) = col.addView(CheckBox(this).apply {
+            text = s; textSize = 16f; isChecked = get(); minHeight = px(48)
+            setOnCheckedChangeListener { _, v -> set(v); DriveHub.refreshSettings() }
+        })
+        fun action(s: String, f: (Button) -> Unit): Button { val b = Button(this).apply { text = s; isAllCaps = false }; b.setOnClickListener { f(b) }; col.addView(b); return b }
+
+        title("Loại xe, dùng để tính tốc độ khi đường chưa có dữ liệu biển")
+        action(prefs.vehicle.label) { btn ->
+            val all = Vehicle.entries
+            AlertDialog.Builder(this).setTitle("Loại xe").setSingleChoiceItems(all.map { it.label }.toTypedArray(), prefs.vehicle.ordinal) { d, i ->
+                prefs.vehicle = all[i]; btn.text = all[i].label; DriveHub.refreshSettings(); d.dismiss()
+            }.show()
+        }
+        title("Nhắc khi vượt quá giới hạn")
+        action("Trên ${prefs.tolerance} km/h") { btn ->
+            val opts = intArrayOf(0, 3, 5)
+            AlertDialog.Builder(this).setTitle("Nhắc khi vượt quá").setItems(opts.map { "Trên $it km/h" }.toTypedArray()) { _, i ->
+                prefs.tolerance = opts[i]; btn.text = "Trên ${opts[i]} km/h"; DriveHub.refreshSettings()
+            }.show()
+        }
+        title("Cảnh báo")
+        check("Giọng nói", { prefs.voice }) { prefs.voice = it }
+        check("Đọc cả biển cấm rẽ, cấm quay đầu", { prefs.voiceTurns }) { prefs.voiceTurns = it }
+        check("Camera phạt nguội", { prefs.cameras }) { prefs.cameras = it }
+        check("Gồm camera trong danh sách dự kiến lắp", { prefs.plannedCameras }) { prefs.plannedCameras = it }
+        check("Biển cấm rẽ, cấm quay đầu", { prefs.turnSigns }) { prefs.turnSigns = it }
+        check("Biển cấm xe, tải trọng, chiều cao", { prefs.accessSigns }) { prefs.accessSigns = it }
+
+        title("Dữ liệu bản đồ")
+        val info = TextView(this).apply { text = dataInfo(); textSize = 14f }
+        col.addView(info)
+        check("Chỉ tự tải khi có Wi-Fi", { prefs.wifiOnly }) { prefs.wifiOnly = it; UpdateWorker.schedule(this) }
+        action("Cập nhật ngay") { btn ->
+            btn.isEnabled = false; btn.text = "Đang kiểm tra"
+            thread {
+                val r = DataStore.update(applicationContext)
+                if (r !is DataStore.Result.Failed) prefs.lastCheck = System.currentTimeMillis()
+                runOnUiThread {
+                    btn.isEnabled = true; btn.text = "Cập nhật ngay"; info.text = dataInfo()
+                    toast(when (r) {
+                        is DataStore.Result.Updated -> "Đã cập nhật dữ liệu mới"
+                        DataStore.Result.UpToDate -> "Đang dùng bản mới nhất"
+                        is DataStore.Result.Failed -> "Chưa cập nhật được: ${r.message}"
+                    })
+                }
+            }
+        }
+        val mine = DriveHub.userPoints ?: UserPoints(this)
+        action("Chia sẻ ${mine.count} điểm đã lưu") {
+            if (mine.count == 0) toast("Chưa có điểm nào") else
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, mine.geoJson()), "Chia sẻ điểm đã lưu"))
+        }
+        AlertDialog.Builder(this).setTitle("Cài đặt").setView(ScrollView(this).apply { addView(col) }).setPositiveButton("Xong", null).show()
+    }
+
+    private fun dataInfo(): String {
+        val m = DataStore.manifest ?: return "Chưa có dữ liệu bản đồ"
+        val checked = if (prefs.lastCheck == 0L) "chưa kiểm tra lần nào" else SimpleDateFormat("HH:mm dd/MM/yyyy", Locale.ROOT).format(Date(prefs.lastCheck))
+        return "Bản đồ ngày ${m.osmTimestamp.take(10)}: ${m.cameras} camera, ${m.signs} biển, ${m.taggedRoads} đoạn đường có tốc độ theo biển.\nKiểm tra lần cuối: $checked\n${m.attribution}"
+    }
+
+    // ---------- Tiện ích ----------
+    private fun px(v: Int) = (v * dp).toInt()
+    private fun weight() = LinearLayout.LayoutParams(0, px(56), 1f)
+    private fun button(s: String, f: () -> Unit) = Button(this).apply { text = s; isAllCaps = false; textSize = 16f; setOnClickListener { f() } }
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
+    private class HudView(ctx: Context) : View(ctx) {
+        private val r = HudRenderer()
+        var state: DriveState = DriveState.EMPTY
+        var idle = true
+        private val area = Rect()
+        override fun onDraw(c: Canvas) {
+            area.set(0, 0, width, height)
+            val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+            r.draw(c, area, resources.displayMetrics.density, state, night, if (idle) "Bấm Bắt đầu để nhận cảnh báo" else null)
+        }
+    }
+}

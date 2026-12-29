@@ -1,0 +1,14 @@
+{
+  "city": "hcm", "bbox": [10.6, 106.5, 10.95, 106.9], "src": "press",
+  "source": "PC08 Công an TP.HCM, theo Tuổi Trẻ 18/11/2025",
+  "url": "https://tuoitre.vn/tp-hcm-phat-hien-gan-6-000-nguoi-vuot-den-do-chay-nguoc-chieu-di-sai-lan-duong-bang-camera-ai-2025111813071784.htm",
+  "kind": "aiCamera",
+  "active": [
+    "Nguyễn Thị Định - Đường A", "Ngã tư Bình Thái", "Nguyễn Hữu Cảnh - đường vào Tòa The Manor", "Xô Viết Nghệ Tĩnh - Nguyễn Văn Lạc", "Xô Viết Nghệ Tĩnh - Phan Văn Hân",
+    "Pasteur - Nguyễn Thị Minh Khai", "Nguyễn Thị Minh Khai - Hai Bà Trưng", "Nguyễn Thị Minh Khai - Mạc Đĩnh Chi", "Nguyễn Thị Minh Khai - Đinh Tiên Hoàng", "Nguyễn Thị Minh Khai - Nguyễn Bỉnh Khiêm",
+    "Võ Thị Sáu - Hai Bà Trưng", "Võ Thị Sáu - Pasteur", "Võ Thị Sáu - Trương Định", "Võ Thị Sáu - Bà Huyện Thanh Quan", "Võ Thị Sáu - Nguyễn Thông",
+    "Điện Biên Phủ - Nguyễn Thông", "Điện Biên Phủ - Bà Huyện Thanh Quan", "Điện Biên Phủ - Trương Định", "Điện Biên Phủ - Trần Quốc Thảo", "Điện Biên Phủ - Lê Quý Đôn",
+    "Điện Biên Phủ - Pasteur", "Điện Biên Phủ - Phạm Ngọc Thạch", "Điện Biên Phủ - Hai Bà Trưng", "Điện Biên Phủ - Đinh Tiên Hoàng",
+    "Đặng Thúc Vịnh - Tô Ký", "Đặng Thúc Vịnh - Trịnh Thị Miếng", "Đặng Thúc Vịnh - Nguyễn Thị Ngâu", "Đặng Thúc Vịnh - Lê Văn Khương"
+  ]
+}

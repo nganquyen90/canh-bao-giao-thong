@@ -1,0 +1,107 @@
+name: Dữ liệu và APK
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 19 * * *" # 02:17 giờ Việt Nam, mỗi ngày
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  data:
+    name: Dữ liệu bản đồ
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - name: Tải OpenStreetMap
+        run: node pipeline/fetch-osm.mjs
+      - name: Dựng gói dữ liệu
+        run: node --max-old-space-size=6000 pipeline/build.mjs
+      - name: Kiểm tra
+        run: node pipeline/check.mjs
+      - name: Phát hành dữ liệu
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view data >/dev/null 2>&1 || gh release create data --title "Dữ liệu bản đồ" --notes "Tự cập nhật mỗi ngày. © OpenStreetMap contributors, ODbL." --latest=false
+          # Đưa ZIP lên trước, manifest sau: app chỉ tải khi thấy manifest mới.
+          gh release upload data dist/vn-data.zip --clobber
+          gh release upload data dist/report.json dist/manifest.json --clobber
+
+  apk:
+    name: APK
+    needs: data
+    # Dữ liệu lỗi tạm thời vẫn build được bằng bản đã phát hành trước đó.
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Lấy dữ liệu đi kèm APK
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p dist app/src/main/assets
+          gh release download data -p vn-data.zip -p manifest.json -D dist
+          test "$(sha256sum dist/vn-data.zip | cut -d' ' -f1)" = "$(jq -r .sha256 dist/manifest.json)"
+          cp dist/vn-data.zip dist/manifest.json app/src/main/assets/
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v5
+        with: { gradle-version: "9.6.0" }
+      - name: Kiểm thử và build
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: gradle --no-daemon testDebugUnitTest assembleDebug bundleRelease
+      - name: Kết quả kiểm thử
+        if: ${{ !cancelled() }}
+        run: grep -ho '<testsuite [^>]*' app/build/test-results/testDebugUnitTest/*.xml || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+
+  smoke:
+    name: Chạy thử trên máy ảo
+    needs: apk
+    if: ${{ !cancelled() && needs.apk.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: apk, path: out }
+      - name: Bật KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash tools/smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: anh-chup, path: shots }
+      - name: Phát hành APK
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cp "$(find out -name '*.apk' | head -1)" canh-bao-giao-thong.apk
+          gh release view app >/dev/null 2>&1 || gh release create app --title "Ứng dụng Android" --notes "Tải canh-bao-giao-thong.apk về điện thoại để cài." --latest
+          gh release upload app canh-bao-giao-thong.apk shots/*.png --clobber

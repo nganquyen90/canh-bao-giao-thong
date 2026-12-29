@@ -1,0 +1,11 @@
+pipeline/.cache/
+dist/
+app/src/main/assets/
+build/
+.gradle/
+.idea/
+local.properties
+*.jks
+*.keystore
+*.apk
+*.aab
