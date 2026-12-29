@@ -42,7 +42,13 @@ adb exec-out screencap -p > shots/4-cai-dat.png
 adb shell input keyevent KEYCODE_BACK
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1
-sleep 3
+# Máy ảo chỉ xoay màn hình, thân máy đứng yên nên hướng lệch đi. Chạy tiếp vài giây để GPS chỉnh lại như trên đường thật.
+for i in $(seq 41 48); do
+  lat=$(awk -v i="$i" 'BEGIN{printf "%.6f", 21.02655 - i*0.0000350}')
+  lon=$(awk -v i="$i" 'BEGIN{printf "%.6f", 105.84560 + i*0.0000890}')
+  adb emu geo fix "$lon" "$lat" 10 10 19 >/dev/null
+  sleep 1
+done
 adb exec-out screencap -p > shots/5-xoay-ngang.png
 adb shell dumpsys activity services vn.canhbao | grep -E 'ServiceRecord|isForeground' || true
 adb logcat -d > shots/logcat.txt
