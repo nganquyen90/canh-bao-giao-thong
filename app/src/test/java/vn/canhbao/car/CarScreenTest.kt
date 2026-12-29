@@ -5,14 +5,17 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
+import androidx.car.app.HandshakeInfo
 import androidx.car.app.model.MessageTemplate
 import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.car.app.testing.ScreenController
 import androidx.car.app.testing.TestAppManager
 import androidx.car.app.testing.TestCarContext
+import androidx.car.app.versioning.CarAppApiLevels
 import androidx.lifecycle.Lifecycle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -55,6 +58,9 @@ class CarScreenTest {
         val screen = DriveScreen(car)
         val c = ScreenController(screen).moveToState(Lifecycle.State.STARTED)
         try {
+            // Chưa biết đời xe thì coi như đời cũ, không có nút bản đồ.
+            assertNull((screen.onGetTemplate() as NavigationTemplate).mapActionStrip)
+            car.updateHandshakeInfo(HandshakeInfo("host", CarAppApiLevels.LEVEL_2))
             val t = screen.onGetTemplate() as NavigationTemplate
             assertEquals("Nút kéo, phóng to, thu nhỏ, về xe", 4, t.mapActionStrip?.actions?.size)
             assertNotNull(car.getCarService(TestAppManager::class.java).surfaceCallback)
