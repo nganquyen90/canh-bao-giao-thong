@@ -33,6 +33,7 @@ class DriveService : Service(), DriveHub.Listener {
             setSound(null, null) // đã có giọng nói
             enableVibration(false)
         })
+        nm.createNotificationChannel(NotificationChannel(CH_QUIET, "Cảnh báo khi đang mở app", NotificationManager.IMPORTANCE_LOW))
     }
 
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
@@ -76,7 +77,8 @@ class DriveService : Service(), DriveHub.Listener {
         val ahead = e as Event.Ahead
         val title = ahead.poi.describe()
         val text = listOfNotNull("Còn ${ahead.distance} m", ahead.poi.label.ifEmpty { null }).joinToString(" · ")
-        val b = NotificationCompat.Builder(this, CH_ALERT)
+        // Đang nhìn app trên điện thoại thì không để thông báo nổi che cảnh báo trong app; màn hình xe vẫn hiện nổi.
+        val b = NotificationCompat.Builder(this, if (phoneScreenVisible) CH_QUIET else CH_ALERT)
             .setSmallIcon(R.drawable.ic_camera).setContentTitle(title).setContentText(text)
             .setCategory(NotificationCompat.CATEGORY_NAVIGATION).setOnlyAlertOnce(false).setTimeoutAfter(12_000)
             .extend(CarAppExtender.Builder().setContentTitle(title).setContentText(text).setSmallIcon(R.drawable.ic_camera).setImportance(NotificationManager.IMPORTANCE_HIGH).build())
@@ -94,6 +96,7 @@ class DriveService : Service(), DriveHub.Listener {
         private const val HOLDER = "service"
         private const val CH_RUN = "run"
         private const val CH_ALERT = "alert"
+        private const val CH_QUIET = "alert-quiet"
         private const val ID_RUN = 1
         private const val ID_ALERT = 2
         private const val ACTION_STOP = "stop"
@@ -101,6 +104,7 @@ class DriveService : Service(), DriveHub.Listener {
         @Volatile var running = false
             private set
         @Volatile var carScreenVisible = false
+        @Volatile var phoneScreenVisible = false
 
         fun start(ctx: Context): Boolean = try {
             ctx.startForegroundService(Intent(ctx, DriveService::class.java))

@@ -66,12 +66,13 @@ jobs:
       - name: Kết quả kiểm thử
         if: ${{ !cancelled() }}
         run: grep -ho '<testsuite [^>]*' app/build/test-results/testDebugUnitTest/*.xml || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: apk
           path: |
             app/build/outputs/apk/debug/*.apk
             app/build/outputs/bundle/release/*.aab
+            app/build/shots/*.png
           if-no-files-found: error
 
   smoke:
@@ -82,7 +83,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: apk, path: out }
       - name: Bật KVM
         run: |
@@ -96,7 +97,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: bash tools/smoke.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with: { name: anh-chup, path: shots }
       - name: Phát hành APK
@@ -104,4 +105,5 @@ jobs:
         run: |
           cp "$(find out -name '*.apk' | head -1)" canh-bao-giao-thong.apk
           gh release view app >/dev/null 2>&1 || gh release create app --title "Ứng dụng Android" --notes "Tải canh-bao-giao-thong.apk về điện thoại để cài." --latest
+          find out -name 'xe-*.png' -exec cp {} shots/ \;
           gh release upload app canh-bao-giao-thong.apk shots/*.png --clobber

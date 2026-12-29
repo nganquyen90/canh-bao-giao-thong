@@ -1,0 +1,103 @@
+package vn.canhbao.car
+
+import android.Manifest
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
+import androidx.car.app.model.MessageTemplate
+import androidx.car.app.navigation.model.NavigationTemplate
+import androidx.car.app.testing.ScreenController
+import androidx.car.app.testing.TestAppManager
+import androidx.car.app.testing.TestCarContext
+import androidx.lifecycle.Lifecycle
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import vn.canhbao.core.AlertEngine
+import vn.canhbao.core.DriveState
+import vn.canhbao.core.Event
+import vn.canhbao.core.Fix
+import vn.canhbao.core.Geo
+import vn.canhbao.core.Kind
+import vn.canhbao.core.Over
+import vn.canhbao.core.Poi
+import vn.canhbao.core.TileCodec
+import vn.canhbao.core.TileSource
+import vn.canhbao.ui.HudRenderer
+import java.io.File
+import java.util.zip.ZipFile
+
+/** Màn hình Android Auto chạy với thư viện giả lập xe của Google: khuôn mẫu phải hợp lệ, và vẽ ảnh ở cỡ màn hình xe. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class CarScreenTest {
+    private val app: Application get() = RuntimeEnvironment.getApplication()
+
+    @Test fun `chua co quyen thi hien man hinh xin quyen`() {
+        val screen = DriveScreen(TestCarContext.createCarContext(app))
+        assertTrue(screen.onGetTemplate() is MessageTemplate)
+    }
+
+    @Test fun `co quyen thi hien ban do va nhan be mat ve`() {
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        val car = TestCarContext.createCarContext(app)
+        val screen = DriveScreen(car)
+        val c = ScreenController(screen).moveToState(Lifecycle.State.STARTED)
+        try {
+            assertTrue(screen.onGetTemplate() is NavigationTemplate)
+            assertNotNull(car.getCarService(TestAppManager::class.java).surfaceCallback)
+        } finally {
+            c.moveToState(Lifecycle.State.DESTROYED)
+        }
+    }
+
+    @Test fun `canh bao noi tren xe dung noi dung`() {
+        val screen = DriveScreen(TestCarContext.createCarContext(app))
+        val poi = Poi(Kind.AI_CAMERA, 1, 0, 0, -1, 21.0, 105.8, "Hai Bà Trưng - Quán Sứ")
+        val a = screen.alertFor(Event.Ahead(poi, 250, false, ""))
+        assertEquals("Camera AI phạt nguội", a.title.toString())
+        assertEquals("Còn 250 m · Hai Bà Trưng - Quán Sứ", a.subtitle.toString())
+    }
+
+    @Test fun `ve man hinh xe tren pho that`() {
+        val s = driveHaiBaTrung()
+        assertEquals("Phố Hai Bà Trưng", s.road?.name)
+        assertTrue("Phải thấy camera phía trước", s.upcoming.any { it.poi.kind == Kind.AI_CAMERA })
+        shot("xe-1280x720-ngay", 1280, 720, 1.33f, s, false)
+        shot("xe-1280x720-dem", 1280, 720, 1.33f, s, true)
+        shot("xe-800x480-ngay", 800, 480, 1f, s, false)
+        shot("xe-1920x720-qua-toc-do", 1920, 720, 1.33f, s.copy(speedKmh = 62, over = Over.OVER), true)
+    }
+
+    /** Cùng đường chạy với tools/smoke.sh. */
+    private fun driveHaiBaTrung(): DriveState {
+        val f = File(System.getProperty("dataZip") ?: "")
+        assumeTrue("Chưa có dist/vn-data.zip", f.exists())
+        ZipFile(f).use { z ->
+            val e = AlertEngine(TileSource { a, b ->
+                z.getEntry(TileCodec.tileName(a, b))?.let { t -> TileCodec.decode(z.getInputStream(t).use { it.readBytes() }) }
+            })
+            val heading = Geo.bearing(21.02655, 105.84560, 21.02655 - 0.0000350, 105.84560 + 0.0000890).toFloat()
+            var s = DriveState.EMPTY
+            for (i in 0..12) s = e.update(Fix(21.02655 - i * 0.0000350, 105.84560 + i * 0.0000890, 9.8f, heading, 6f, i * 1000L)).first
+            return s
+        }
+    }
+
+    private fun shot(name: String, w: Int, h: Int, d: Float, s: DriveState, night: Boolean) {
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        HudRenderer().draw(Canvas(b), Rect(0, 0, w, h), d, s, night)
+        val dir = File(System.getProperty("shots") ?: return).apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+}

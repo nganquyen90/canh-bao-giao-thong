@@ -16,6 +16,7 @@ import vn.canhbao.core.DriveState
 import vn.canhbao.core.Event
 import vn.canhbao.core.Fix
 import vn.canhbao.core.Geo
+import vn.canhbao.core.HeadingFilter
 import vn.canhbao.core.Kind
 import vn.canhbao.data.DataStore
 import vn.canhbao.data.Prefs
@@ -44,6 +45,7 @@ object DriveHub {
     private val engine = AlertEngine(DataStore)
     private var dataGeneration = -1
     private var lastFix: Fix? = null
+    private val headings = HeadingFilter()
 
     @Volatile var state: DriveState = DriveState.EMPTY
         private set
@@ -128,15 +130,11 @@ object DriveHub {
         if (l.hasAccuracy() && l.accuracy > 80f) return
         val prev = lastFix
         val time = l.elapsedRealtimeNanos / 1_000_000
-        // Một số máy không trả tốc độ, hướng: tự tính từ hai lần định vị.
+        // Một số máy không trả tốc độ: tự tính từ hai lần định vị.
         val dt = prev?.let { (time - it.timeMs) / 1000.0 } ?: 0.0
         val moved = prev?.let { Geo.dist(it.lat, it.lon, l.latitude, l.longitude) } ?: 0.0
         val speed = if (l.hasSpeed()) l.speed else if (dt in 0.5..5.0) (moved / dt).toFloat() else 0f
-        val bearing = when {
-            l.hasBearing() -> l.bearing
-            prev != null && moved > 8 -> Geo.bearing(prev.lat, prev.lon, l.latitude, l.longitude).toFloat()
-            else -> Float.NaN
-        }
+        val bearing = headings.next(l.latitude, l.longitude, if (l.hasBearing()) l.bearing else Float.NaN, time)
         val fix = Fix(l.latitude, l.longitude, speed, bearing, if (l.hasAccuracy()) l.accuracy else 20f, time)
         lastFix = fix
         if (dataGeneration != DataStore.generation) { dataGeneration = DataStore.generation; engine.reloadData() }

@@ -132,19 +132,21 @@ class DriveScreen(ctx: CarContext) : Screen(ctx), DefaultLifecycleObserver, Surf
     override fun onEvents(events: List<Event>) {
         if (carContext.carAppApiLevel < 5) return
         val e = events.filterIsInstance<Event.Ahead>().firstOrNull { it.poi.kind.camera && !it.near } ?: return
-        val b = Alert.Builder(alertId++, CarText.create(e.poi.describe()), 8_000L)
-            .setIcon(icon(R.drawable.ic_camera))
-            .setCallback(object : AlertCallback {
-                override fun onCancel(reason: Int) {}
-                override fun onDismiss() {}
-            })
-        b.setSubtitle(CarText.create(listOfNotNull("Còn ${e.distance} m", e.poi.label.ifEmpty { null }).joinToString(" · ")))
         try {
-            carContext.getCarService(AppManager::class.java).showAlert(b.build())
+            carContext.getCarService(AppManager::class.java).showAlert(alertFor(e))
         } catch (ex: Exception) {
             Log.w("DriveScreen", "Xe không hiện được cảnh báo", ex)
         }
     }
+
+    internal fun alertFor(e: Event.Ahead): Alert =
+        Alert.Builder(alertId++, CarText.create(e.poi.describe()), 8_000L)
+            .setIcon(icon(R.drawable.ic_camera))
+            .setSubtitle(CarText.create(listOfNotNull("Còn ${e.distance} m", e.poi.label.ifEmpty { null }).joinToString(" · ")))
+            .setCallback(object : AlertCallback {
+                override fun onCancel(reason: Int) {}
+                override fun onDismiss() {}
+            }).build()
 
     // ---------- Vẽ ----------
     override fun onSurfaceAvailable(c: SurfaceContainer) {

@@ -45,7 +45,14 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     androidResources { noCompress += "zip" }
-    testOptions { unitTests.all { it.systemProperty("dataZip", rootProject.file("dist/vn-data.zip").path) } }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.maxHeapSize = "2g"
+            it.systemProperty("dataZip", rootProject.file("dist/vn-data.zip").path)
+            it.systemProperty("shots", layout.buildDirectory.dir("shots").get().asFile.path)
+        }
+    }
 }
 
 dependencies {
@@ -54,4 +61,6 @@ dependencies {
     implementation("androidx.core:core:1.17.0")
     implementation("androidx.work:work-runtime:2.11.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1") // bản mà app-testing 1.8.0 dùng
+    testImplementation("androidx.car.app:app-testing:1.8.0")
 }

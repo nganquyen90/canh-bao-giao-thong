@@ -78,8 +78,8 @@ class MainActivity : Activity(), DriveHub.Listener {
         if (!prefs.acceptedNotice) notice() else startDriving()
     }
 
-    override fun onStart() { super.onStart(); DriveHub.addListener(this) }
-    override fun onStop() { DriveHub.removeListener(this); super.onStop() }
+    override fun onStart() { super.onStart(); DriveService.phoneScreenVisible = true; DriveHub.addListener(this) }
+    override fun onStop() { DriveService.phoneScreenVisible = false; DriveHub.removeListener(this); super.onStop() }
 
     override fun onState(state: DriveState) {
         hud.state = state
