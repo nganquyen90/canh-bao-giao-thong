@@ -132,12 +132,11 @@ class AlertEngine(source: TileSource) {
                 if (out.last().at >= length) return out
                 i += if (fwd) 1 else -1
             }
-            if (out.size < 2) return out
             // Hết đường này: chọn đường nối tiếp thẳng nhất, ưu tiên cùng tên.
-            val z = out.last()
-            val y = out[out.size - 2]
-            val b0 = Geo.bearing(y.lat, y.lon, z.lat, z.lon)
+            // Lấy hướng từ chính đường, không từ `out`: xe vừa qua điểm cuối thì `out` mới có một điểm.
             val end = if (fwd) r.size - 1 else 0
+            val before = if (fwd) r.size - 2 else 1
+            val b0 = Geo.bearing(r.lat[before], r.lon[before], r.lat[end], r.lon[end])
             val node = Geo.nodeKey(r.lat[end], r.lon[end])
             var next: Road? = null
             var nextFwd = true

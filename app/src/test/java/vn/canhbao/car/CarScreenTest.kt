@@ -72,7 +72,7 @@ class CarScreenTest {
     @Test fun `ve man hinh xe tren pho that`() {
         val s = driveHaiBaTrung()
         assertEquals("Phố Hai Bà Trưng", s.road?.name)
-        assertTrue("Phải thấy camera phía trước", s.upcoming.any { it.poi.kind == Kind.AI_CAMERA })
+        assertTrue("Phải thấy camera phía trước, đang có ${s.upcoming.map { "${it.poi.kind} ${it.distance} m" }}", s.upcoming.any { it.poi.kind == Kind.AI_CAMERA })
         shot("xe-1280x720-ngay", 1280, 720, 1.33f, s, false)
         shot("xe-1280x720-dem", 1280, 720, 1.33f, s, true)
         shot("xe-800x480-ngay", 800, 480, 1f, s, false)
@@ -89,7 +89,8 @@ class CarScreenTest {
             })
             val heading = Geo.bearing(21.02655, 105.84560, 21.02655 - 0.0000350, 105.84560 + 0.0000890).toFloat()
             var s = DriveState.EMPTY
-            for (i in 0..12) s = e.update(Fix(21.02655 - i * 0.0000350, 105.84560 + i * 0.0000890, 9.8f, heading, 6f, i * 1000L)).first
+            // Giây 24: camera kế tiếp còn khoảng 190 m, trong tầm nhìn trước 250 m ở 35 km/h.
+            for (i in 0..24) s = e.update(Fix(21.02655 - i * 0.0000350, 105.84560 + i * 0.0000890, 9.8f, heading, 6f, i * 1000L)).first
             return s
         }
     }

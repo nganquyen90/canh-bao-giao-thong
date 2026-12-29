@@ -18,7 +18,7 @@ for i in $(seq 0 40); do
   lon=$(awk -v i="$i" 'BEGIN{printf "%.6f", 105.84560 + i*0.0000890}')
   adb emu geo fix "$lon" "$lat" 10 10 19 >/dev/null
   sleep 1
-  if [ "$i" = 14 ]; then adb exec-out screencap -p > shots/2-dang-chay.png; fi
+  if [ "$i" = 24 ]; then adb exec-out screencap -p > shots/2-dang-chay.png; fi
 done
 adb exec-out screencap -p > shots/3-dang-chay.png
 # Thông báo chạy nền ghi tên đường đang khớp: phải đúng phố xe đi, không phải phố cắt ngang.

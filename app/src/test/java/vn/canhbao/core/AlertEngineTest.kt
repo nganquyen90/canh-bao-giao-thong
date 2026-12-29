@@ -92,6 +92,15 @@ class AlertEngineTest {
         assertTrue("Khoảng cách theo đường, thực tế $d", d in 285..315)
     }
 
+    @Test fun `camera khong bien mat khi qua cho noi hai doan duong`() {
+        val a = road(1, at(0.0, 0.0), at(300.0, 0.0), name = "Nối")
+        val b = road(2, at(300.0, 0.0), at(1500.0, 0.0), name = "Nối")
+        // Giây thứ 10 xe ở mét 302: đã qua hết đoạn 1 nhưng vẫn còn khớp đoạn 1.
+        val r = drive(engine(listOf(a, b), listOf(poi(Kind.AI_CAMERA, at(500.0, 0.0)))), 202.0, 0.0, 0.0, 36.0, 22)
+        assertEquals(1L, r.states[10].road!!.id)
+        assertEquals(emptyList<Int>(), (6..22).filter { r.states[it].upcoming.size != 1 })
+    }
+
     @Test fun `bien cam re chi bao khi di dung huong`() {
         val p = listOf(poi(Kind.NO_LEFT, at(500.0, 0.0), dir = 0))
         assertEquals(1, drive(engine(listOf(north), p), 300.0, 0.0, 0.0, 40.0, 15).events.filterIsInstance<Event.Ahead>().size)
