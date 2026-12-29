@@ -13,8 +13,11 @@ import kotlin.math.roundToInt
  */
 class AlertEngine(source: TileSource) {
     var config = EngineConfig()
+        set(v) { field = v; scene = null }
     /** Điểm người dùng tự lưu trên máy. */
     var userPois: List<Poi> = emptyList()
+        set(v) { field = v; scene = null }
+    private var scene: MapScene? = null
 
     private val map = RoadMap(source)
     private class Match(val road: Road, val seg: Int, val t: Double, val forward: Boolean, val connected: Boolean) {
@@ -32,7 +35,7 @@ class AlertEngine(source: TileSource) {
     private var lastOverMs = -60_000L
     private val seen = HashMap<Long, Seen>()
 
-    fun reloadData() { map.clear(); match = null }
+    fun reloadData() { map.clear(); match = null; scene = null }
 
     fun update(fix: Fix): Pair<DriveState, List<Event>> {
         map.moveTo(fix.lat, fix.lon)
@@ -55,10 +58,17 @@ class AlertEngine(source: TileSource) {
 
         val state = DriveState(
             fix = fix, heading = if (heading.isNaN()) 0f else heading, speedKmh = kmh, road = m?.road, limit = limit, over = over,
-            upcoming = ahead.take(4), roads = map.roadsWithin(fix.lat, fix.lon, VIEW), pois = (map.poisWithin(fix.lat, fix.lon, VIEW) + userPois.filter { Geo.dist(fix.lat, fix.lon, it.lat, it.lon) < VIEW }).filter(::relevant),
+            upcoming = ahead.take(4), scene = sceneAt(fix),
             path = path.map { GeoPoint(it.lat, it.lon) }, covered = map.covered,
         )
         return state to events
+    }
+
+    /** Dựng lại bản đồ vẽ khi xe đã đi xa gốc cũ hoặc vừa đổi cài đặt. */
+    private fun sceneAt(fix: Fix): MapScene {
+        scene?.let { if (Geo.dist(it.lat0, it.lon0, fix.lat, fix.lon) < MapScene.REBUILD) return it }
+        val cams = (map.poisWithin(fix.lat, fix.lon, MapScene.FAR) + userPois).filter { it.kind.camera && relevant(it) }
+        return MapScene.build(map, fix.lat, fix.lon, cams).also { scene = it }
     }
 
     // ---------- 1. Khớp đường ----------
@@ -288,7 +298,6 @@ class AlertEngine(source: TileSource) {
         private const val MAX_ANGLE = 50.0
         private const val MAX_TURN = 60.0
         private const val PATH_LEN = 1050.0
-        private const val VIEW = 700.0
         private const val FORGET_MS = 90_000L
 
         fun spoken(d: Int): String = when {

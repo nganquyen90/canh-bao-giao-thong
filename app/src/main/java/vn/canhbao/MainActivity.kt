@@ -6,9 +6,10 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.Canvas
-import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -18,6 +19,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -31,14 +33,16 @@ import vn.canhbao.data.UpdateWorker
 import vn.canhbao.data.UserPoints
 import vn.canhbao.drive.DriveHub
 import vn.canhbao.drive.DriveService
-import vn.canhbao.ui.HudRenderer
+import vn.canhbao.ui.MapView
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : Activity(), DriveHub.Listener {
-    private lateinit var hud: HudView
+    private lateinit var map: MapView
+    private lateinit var mapButtons: LinearLayout
+    private lateinit var recenter: Button
     private lateinit var toggle: Button
     private lateinit var prefs: Prefs
     private val dp get() = resources.displayMetrics.density
@@ -47,7 +51,22 @@ class MainActivity : Activity(), DriveHub.Listener {
         super.onCreate(b)
         prefs = Prefs(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        hud = HudView(this)
+        // Bản đồ chạy liên tục: 60 khung mỗi giây là đủ mượt, màn 120 Hz chỉ tốn thêm pin.
+        window.attributes = window.attributes.apply { preferredRefreshRate = 60f }
+        map = MapView(this) { recenter.visibility = if (map.camera.moved) View.VISIBLE else View.GONE }
+        recenter = mapButton("Về xe", "Đưa bản đồ về vị trí xe") { map.recenter() }.apply { visibility = View.GONE; textSize = 13f }
+        mapButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+            addView(recenter, buttonSize(72))
+            addView(mapButton("+", "Phóng to bản đồ") { map.zoom(1.5f) }, buttonSize(48))
+            addView(mapButton("−", "Thu nhỏ bản đồ") { map.zoom(1 / 1.5f) }, buttonSize(48))
+        }
+        val screen = FrameLayout(this).apply {
+            addView(map, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(mapButtons, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.BOTTOM))
+        }
+        placeMapButtons(resources.configuration)
         toggle = button("Bắt đầu") { if (DriveService.running) stopDriving() else startDriving() }
         val bar = LinearLayout(this).apply {
             gravity = Gravity.CENTER
@@ -58,7 +77,7 @@ class MainActivity : Activity(), DriveHub.Listener {
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(hud, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(screen, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(bar)
             // Android 15 vẽ tràn viền: chừa thanh trạng thái và thanh điều hướng.
             setOnApplyWindowInsetsListener { v, i ->
@@ -78,15 +97,24 @@ class MainActivity : Activity(), DriveHub.Listener {
         if (!prefs.acceptedNotice) notice() else startDriving()
     }
 
-    override fun onStart() { super.onStart(); DriveService.phoneScreenVisible = true; DriveHub.addListener(this) }
-    override fun onStop() { DriveService.phoneScreenVisible = false; DriveHub.removeListener(this); super.onStop() }
+    override fun onStart() { super.onStart(); DriveService.phoneScreenVisible = true; DriveHub.addListener(this); DriveHub.viewer("phone", true) }
+    override fun onStop() { DriveService.phoneScreenVisible = false; DriveHub.viewer("phone", false); DriveHub.removeListener(this); super.onStop() }
+
+    override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); placeMapButtons(c) }
+
+    /** Màn dọc có ô tốc độ chạy ngang phía dưới, màn ngang thì ô đó nằm bên trái. */
+    private fun placeMapButtons(c: Configuration) {
+        val p = mapButtons.layoutParams as FrameLayout.LayoutParams
+        p.setMargins(0, 0, px(12), px(if (c.orientation == Configuration.ORIENTATION_LANDSCAPE) 12 else 156))
+        mapButtons.layoutParams = p
+    }
 
     override fun onState(state: DriveState) {
-        hud.state = state
-        hud.idle = !DriveHub.running
-        hud.invalidate()
+        map.show(state, !DriveHub.running)
         toggle.text = if (DriveService.running) "Dừng" else "Bắt đầu"
     }
+
+    override fun onHeading() = map.invalidate()
 
     private fun notice() {
         AlertDialog.Builder(this).setTitle("Trước khi dùng").setCancelable(false)
@@ -199,17 +227,14 @@ class MainActivity : Activity(), DriveHub.Listener {
     private fun px(v: Int) = (v * dp).toInt()
     private fun weight() = LinearLayout.LayoutParams(0, px(56), 1f)
     private fun button(s: String, f: () -> Unit) = Button(this).apply { text = s; isAllCaps = false; textSize = 16f; setOnClickListener { f() } }
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
-
-    private class HudView(ctx: Context) : View(ctx) {
-        private val r = HudRenderer()
-        var state: DriveState = DriveState.EMPTY
-        var idle = true
-        private val area = Rect()
-        override fun onDraw(c: Canvas) {
-            area.set(0, 0, width, height)
-            val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-            r.draw(c, area, resources.displayMetrics.density, state, night, if (idle) "Bấm Bắt đầu để nhận cảnh báo" else null)
-        }
+    private fun buttonSize(w: Int) = LinearLayout.LayoutParams(px(w), px(48)).apply { topMargin = px(8) }
+    private fun mapButton(s: String, hint: String, f: () -> Unit) = Button(this).apply {
+        text = s; contentDescription = hint; isAllCaps = false; textSize = 22f
+        minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+        setPadding(0, 0, 0, 0)
+        setTextColor(0xFF14202B.toInt())
+        background = RippleDrawable(ColorStateList.valueOf(0x33000000), GradientDrawable().apply { setColor(0xF2FFFFFF.toInt()); cornerRadius = 14 * dp }, null)
+        setOnClickListener { f() }
     }
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 }

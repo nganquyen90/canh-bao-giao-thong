@@ -3,8 +3,11 @@ package vn.canhbao.car
 import android.Manifest
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.graphics.Canvas
 import android.graphics.Rect
+import android.os.SystemClock
 import android.util.Log
+import android.view.Choreographer
 import android.view.Surface
 import androidx.car.app.AppManager
 import androidx.car.app.CarAppService
@@ -32,10 +35,12 @@ import vn.canhbao.R
 import vn.canhbao.core.DriveState
 import vn.canhbao.core.Event
 import vn.canhbao.core.Kind
+import vn.canhbao.core.MotionModel
 import vn.canhbao.data.Prefs
 import vn.canhbao.drive.DriveHub
 import vn.canhbao.drive.DriveService
 import vn.canhbao.ui.HudRenderer
+import vn.canhbao.ui.MapCamera
 
 /** Điểm vào của Android Auto. */
 class CarService : CarAppService() {
@@ -60,6 +65,14 @@ class DriveScreen(ctx: CarContext) : Screen(ctx), DefaultLifecycleObserver, Surf
     private var area = Rect()
     private var alertId = 100
 
+    // Vẽ liên tục khi xe chạy, khoảng 30 khung mỗi giây.
+    private val motion = MotionModel()
+    private val camera = MapCamera()
+    private var visible = false
+    private var ticking = false
+    private var hardware = true
+    private val tick = Choreographer.FrameCallback { ticking = false; render() }
+
     init { lifecycle.addObserver(this) }
 
     // ---------- Vòng đời ----------
@@ -70,11 +83,15 @@ class DriveScreen(ctx: CarContext) : Screen(ctx), DefaultLifecycleObserver, Surf
 
     override fun onStart(owner: LifecycleOwner) {
         DriveService.carScreenVisible = true
+        visible = true
         DriveHub.addListener(this)
+        DriveHub.viewer(HOLDER, true)
     }
 
     override fun onStop(owner: LifecycleOwner) {
         DriveService.carScreenVisible = false
+        visible = false
+        DriveHub.viewer(HOLDER, false)
         DriveHub.removeListener(this)
     }
 
@@ -90,13 +107,25 @@ class DriveScreen(ctx: CarContext) : Screen(ctx), DefaultLifecycleObserver, Surf
     override fun onGetTemplate(): Template {
         if (!DriveHub.hasPermission(carContext)) return permissionTemplate()
         val muted = !Prefs(carContext).voice
-        return NavigationTemplate.Builder().setActionStrip(
+        val b = NavigationTemplate.Builder().setActionStrip(
             ActionStrip.Builder()
                 .addAction(Action.Builder().setIcon(icon(R.drawable.ic_add_camera)).setOnClickListener(::reportCamera).build())
                 .addAction(Action.Builder().setIcon(icon(if (muted) R.drawable.ic_volume_off else R.drawable.ic_volume_on)).setOnClickListener(::toggleVoice).build())
                 .build(),
-        ).build()
+        )
+        // Xe đời cũ không có kéo, phóng to bản đồ. Phải có nút kéo thì xe mới chuyển thao tác chạm cho app.
+        if (carApi() >= 2) b.setMapActionStrip(
+            ActionStrip.Builder()
+                .addAction(Action.Builder(Action.PAN).setIcon(icon(R.drawable.ic_pan)).build())
+                .addAction(Action.Builder().setIcon(icon(R.drawable.ic_zoom_in)).setOnClickListener { camera.zoomBy(1.5f, smooth = true); schedule() }.build())
+                .addAction(Action.Builder().setIcon(icon(R.drawable.ic_zoom_out)).setOnClickListener { camera.zoomBy(1 / 1.5f, smooth = true); schedule() }.build())
+                .addAction(Action.Builder().setIcon(icon(R.drawable.ic_recenter)).setOnClickListener { camera.recenter(); schedule() }.build())
+                .build(),
+        )
+        return b.build()
     }
+
+    private fun carApi() = try { carContext.carAppApiLevel } catch (e: IllegalStateException) { 1 }
 
     private fun permissionTemplate(): Template =
         MessageTemplate.Builder("App cần quyền vị trí chính xác để biết xe đang ở đường nào.")
@@ -127,7 +156,8 @@ class DriveScreen(ctx: CarContext) : Screen(ctx), DefaultLifecycleObserver, Surf
     }
 
     // ---------- Trạng thái ----------
-    override fun onState(state: DriveState) = render()
+    override fun onState(state: DriveState) { motion.onState(state); schedule() }
+    override fun onHeading() = schedule()
 
     override fun onEvents(events: List<Event>) {
         if (carContext.carAppApiLevel < 5) return
@@ -164,20 +194,42 @@ class DriveScreen(ctx: CarContext) : Screen(ctx), DefaultLifecycleObserver, Surf
         surface = null
     }
 
+    override fun onScroll(distanceX: Float, distanceY: Float) {
+        camera.panBy(-distanceX, -distanceY, maxOf(width, height).toFloat(), SystemClock.elapsedRealtime())
+        schedule()
+    }
+
+    override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) { camera.zoomBy(scaleFactor); schedule() }
+
+    private fun schedule() {
+        if (ticking || !visible || surface == null) return
+        ticking = true
+        Choreographer.getInstance().postFrameCallbackDelayed(tick, 20L)
+    }
+
+    /** Vẽ bằng GPU cho mượt; xe nào không cho thì quay về cách vẽ thường. */
+    private fun lock(s: Surface): Canvas? {
+        if (hardware) try { return s.lockHardwareCanvas() } catch (e: Exception) { hardware = false; Log.w("DriveScreen", "Không vẽ được bằng GPU", e) }
+        return s.lockCanvas(null)
+    }
+
     private fun render() {
         val s = surface ?: return
         if (!s.isValid || width == 0) return
         try {
-            val canvas = s.lockCanvas(null) ?: return
+            val canvas = lock(s) ?: return
+            val now = SystemClock.elapsedRealtime()
             try {
-                hud.draw(canvas, area, density, DriveHub.state, carContext.isDarkMode)
+                hud.draw(canvas, area, density, DriveHub.state, carContext.isDarkMode, null, motion.frame(now, DriveHub.headingNow(now)), camera, now)
             } finally {
                 s.unlockCanvasAndPost(canvas)
             }
         } catch (e: Exception) {
             // Xe có thể thu hồi bề mặt giữa chừng khi chuyển app.
             Log.w("DriveScreen", "Không vẽ được", e)
+            return
         }
+        if (motion.active || camera.active) schedule()
     }
 
     private companion object { const val HOLDER = "car" }

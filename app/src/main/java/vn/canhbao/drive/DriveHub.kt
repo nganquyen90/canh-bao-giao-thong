@@ -11,12 +11,14 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import vn.canhbao.core.AlertEngine
 import vn.canhbao.core.DriveState
 import vn.canhbao.core.Event
 import vn.canhbao.core.Fix
 import vn.canhbao.core.Geo
 import vn.canhbao.core.HeadingFilter
+import vn.canhbao.core.HeadingFusion
 import vn.canhbao.core.Kind
 import vn.canhbao.data.DataStore
 import vn.canhbao.data.Prefs
@@ -32,6 +34,8 @@ object DriveHub {
     interface Listener {
         fun onState(state: DriveState)
         fun onEvents(events: List<Event>) {}
+        /** Hướng xe theo con quay vừa đổi, gọi nhiều lần mỗi giây. */
+        fun onHeading() {}
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -46,6 +50,12 @@ object DriveHub {
     private var dataGeneration = -1
     private var lastFix: Fix? = null
     private val headings = HeadingFilter()
+
+    // Hướng để vẽ, chỉ dùng ở luồng chính.
+    private val fusion = HeadingFusion()
+    private var sensor: HeadingSensor? = null
+    private val viewers = HashSet<String>()
+    private var toldHeading = Float.NaN
 
     @Volatile var state: DriveState = DriveState.EMPTY
         private set
@@ -78,6 +88,7 @@ object DriveHub {
             else -> lm.allProviders.firstOrNull { it != LocationManager.PASSIVE_PROVIDER } ?: LocationManager.PASSIVE_PROVIDER
         }
         lm.requestLocationUpdates(provider, 1000L, 0f, gps, t.looper)
+        updateSensor()
         return true
     }
 
@@ -89,8 +100,32 @@ object DriveHub {
         voice?.close()
         voice = null
         lastFix = null
+        updateSensor()
+        fusion.reset()
         state = DriveState.EMPTY
         notifyListeners()
+    }
+
+    /** Báo có màn hình đang xem bản đồ hay không, để chỉ bật con quay khi cần. */
+    fun viewer(who: String, visible: Boolean) {
+        if (visible) viewers += who else viewers -= who
+        updateSensor()
+    }
+
+    /** Hướng xe ngay lúc này, NaN khi máy không có con quay hoặc chưa biết hướng. */
+    fun headingNow(nowMs: Long): Float = if (fusion.alive(nowMs)) fusion.heading else Float.NaN
+
+    private fun updateSensor() {
+        val c = ctx
+        if (c == null || !running || viewers.isEmpty()) { sensor?.stop(); sensor = null; return }
+        if (sensor == null) sensor = HeadingSensor(c, fusion, ::headingChanged).also { it.start() }
+    }
+
+    private fun headingChanged() {
+        val h = fusion.heading
+        if (h.isNaN() || Geo.angle(h.toDouble(), toldHeading.toDouble()) < 0.4) return
+        toldHeading = h
+        listeners.forEach { it.onHeading() }
     }
 
     fun notifyListeners() { listeners.forEach { it.onState(state) } }
@@ -142,6 +177,7 @@ object DriveHub {
         main.post {
             if (!running) return@post
             state = s
+            fusion.onGps(bearing, speed, time, SystemClock.elapsedRealtime())
             listeners.forEach { it.onState(s) }
             if (events.isNotEmpty()) {
                 val c = ctx

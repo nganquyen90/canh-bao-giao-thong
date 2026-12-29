@@ -141,14 +141,14 @@ data class DriveState(
     val limit: Limit?,
     val over: Over,
     val upcoming: List<Upcoming>,
-    val roads: List<Road>,
-    val pois: List<Poi>,
+    /** Bản đồ quanh xe để vẽ. */
+    val scene: MapScene?,
     val path: List<GeoPoint>,
     /** Đã có dữ liệu bản đồ tại vị trí này chưa. */
     val covered: Boolean,
 ) {
     companion object {
-        val EMPTY = DriveState(null, 0f, 0, null, null, Over.NONE, emptyList(), emptyList(), emptyList(), emptyList(), false)
+        val EMPTY = DriveState(null, 0f, 0, null, null, Over.NONE, emptyList(), null, emptyList(), false)
     }
 }
 

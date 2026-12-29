@@ -33,6 +33,7 @@ import vn.canhbao.core.Poi
 import vn.canhbao.core.TileCodec
 import vn.canhbao.core.TileSource
 import vn.canhbao.ui.HudRenderer
+import vn.canhbao.ui.MapCamera
 import java.io.File
 import java.util.zip.ZipFile
 
@@ -54,7 +55,8 @@ class CarScreenTest {
         val screen = DriveScreen(car)
         val c = ScreenController(screen).moveToState(Lifecycle.State.STARTED)
         try {
-            assertTrue(screen.onGetTemplate() is NavigationTemplate)
+            val t = screen.onGetTemplate() as NavigationTemplate
+            assertEquals("Nút kéo, phóng to, thu nhỏ, về xe", 4, t.mapActionStrip?.actions?.size)
             assertNotNull(car.getCarService(TestAppManager::class.java).surfaceCallback)
         } finally {
             c.moveToState(Lifecycle.State.DESTROYED)
@@ -77,6 +79,8 @@ class CarScreenTest {
         shot("xe-1280x720-dem", 1280, 720, 1.33f, s, true)
         shot("xe-800x480-ngay", 800, 480, 1f, s, false)
         shot("xe-1920x720-qua-toc-do", 1920, 720, 1.33f, s.copy(speedKmh = 62, over = Over.OVER), true)
+        shot("xe-1280x720-thu-nho", 1280, 720, 1.33f, s, false, MapCamera().apply { zoomBy(0.25f) })
+        shot("xe-1280x720-phong-to", 1280, 720, 1.33f, s, false, MapCamera().apply { zoomBy(2.5f) })
     }
 
     /** Cùng đường chạy với tools/smoke.sh. */
@@ -95,9 +99,9 @@ class CarScreenTest {
         }
     }
 
-    private fun shot(name: String, w: Int, h: Int, d: Float, s: DriveState, night: Boolean) {
+    private fun shot(name: String, w: Int, h: Int, d: Float, s: DriveState, night: Boolean, camera: MapCamera? = null) {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        HudRenderer().draw(Canvas(b), Rect(0, 0, w, h), d, s, night)
+        HudRenderer().draw(Canvas(b), Rect(0, 0, w, h), d, s, night, camera = camera)
         val dir = File(System.getProperty("shots") ?: return).apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }

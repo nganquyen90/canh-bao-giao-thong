@@ -25,6 +25,12 @@ object Geo {
     /** Góc lệch 0-180. */
     fun angle(a: Double, b: Double): Double = abs(((a - b) % 360 + 540) % 360 - 180)
 
+    /** Góc xoay có dấu, đưa về khoảng [-180, 180). */
+    fun turn(deg: Double): Double = ((deg + 180) % 360 + 360) % 360 - 180
+
+    /** Hướng đưa về khoảng [0, 360). */
+    fun norm(deg: Double): Double = (deg % 360 + 360) % 360
+
     class Proj(val d: Double, val t: Double)
 
     fun project(pLat: Double, pLon: Double, aLat: Double, aLon: Double, bLat: Double, bLon: Double): Proj {
