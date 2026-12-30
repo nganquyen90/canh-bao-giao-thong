@@ -57,16 +57,35 @@ class MotionTest {
         assertNull(m.frame(9_100, Float.NaN))
     }
 
-    @Test fun `con quay thay re thi roi tuyen cu`() {
+    @Test fun `xoay dien thoai chi xoay mui ten, xe van tren duong`() {
         val m = MotionModel()
         m.onState(state(100.0, 0))
         m.frame(0, 0f)
         var p = m.frame(100, 0f)!!
-        assertTrue(p.next > 0)
         for (ms in 116L..1000L step 16) p = m.frame(ms, 90f)!!
-        assertEquals("Không còn bám tuyến thẳng", 0, p.next)
         assertEquals(90f, p.heading, 2f)
+        assertEquals("Hướng chạy không đổi nên bản đồ không xoay", 0f, p.course, 0.1f)
+        assertTrue("Vẫn bám tuyến", p.next > 0)
+        assertEquals(lon0, p.lon, 1e-7)
+        assertEquals(110.0, north(p), 0.5)
+    }
+
+    @Test fun `GPS thay re thi roi tuyen cu`() {
+        val m = MotionModel()
+        m.onState(state(100.0, 0))
+        m.frame(0, Float.NaN)
+        m.onState(state(110.0, 1000).copy(heading = 90f))
+        var p = m.frame(1000, Float.NaN)!!
+        for (ms in 1016L..2000L step 16) p = m.frame(ms, Float.NaN)!!
+        assertEquals("Không còn bám tuyến thẳng", 0, p.next)
+        assertEquals(90f, p.course, 0.1f)
         assertTrue("Đi về hướng đông", p.lon > lon(5.0))
+    }
+
+    @Test fun `dung yen thi khong co huong chay`() {
+        val m = MotionModel()
+        m.onState(state(100.0, 0, mps = 0f))
+        assertTrue(m.frame(0, 45f)!!.course.isNaN())
     }
 
     @Test fun `con quay cho huong ngay khi re`() {

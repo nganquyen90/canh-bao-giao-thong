@@ -11,13 +11,18 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import vn.canhbao.core.DriveState
+import vn.canhbao.core.MapTiles
 import vn.canhbao.core.MotionModel
+import vn.canhbao.data.DataStore
 import vn.canhbao.drive.DriveHub
 
-/** Bản đồ trên điện thoại: vẽ liên tục khi xe chạy, chụm hai ngón để phóng to thu nhỏ, một ngón để kéo, chạm hai lần để phóng to. */
+/**
+ * Bản đồ trên điện thoại: vẽ liên tục khi xe chạy. Chụm hai ngón để phóng to thu nhỏ, một ngón để kéo, vuốt nhanh để trôi xa,
+ * chạm hai lần để phóng to.
+ */
 @SuppressLint("ViewConstructor")
 class MapView(ctx: Context, private val onCameraChange: () -> Unit) : View(ctx) {
-    private val hud = HudRenderer()
+    private val hud = HudRenderer(MapTiles(DataStore, HudRenderer.loader, { DataStore.generation }) { postInvalidate() })
     private val motion = MotionModel()
     private val area = Rect()
     val camera = MapCamera()
@@ -34,6 +39,7 @@ class MapView(ctx: Context, private val onCameraChange: () -> Unit) : View(ctx) 
 
     fun zoom(factor: Float) { camera.zoomBy(factor, smooth = true); changed() }
     fun recenter() { camera.recenter(); changed() }
+    fun northUp(on: Boolean) { camera.northUp = on; if (!on) camera.follow(); changed() }
 
     private fun changed() { invalidate(); notifyCamera() }
 
@@ -44,6 +50,8 @@ class MapView(ctx: Context, private val onCameraChange: () -> Unit) : View(ctx) 
         val now = SystemClock.elapsedRealtime()
         val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val pose = motion.frame(now, DriveHub.headingNow(now))
+        hud.config = DriveHub.mapConfig
+        hud.userCameras = DriveHub.userCameras
         hud.draw(c, area, resources.displayMetrics.density, state, night, if (idle) "Bấm Bắt đầu để nhận cảnh báo" else null, pose, camera, now)
         if (motion.active || camera.active) postInvalidateOnAnimation()
         // Bản đồ có thể vừa tự quay về xe: ẩn nút sau khi vẽ xong.
@@ -51,16 +59,33 @@ class MapView(ctx: Context, private val onCameraChange: () -> Unit) : View(ctx) 
     }
 
     private val scaler = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-        override fun onScale(d: ScaleGestureDetector): Boolean { camera.zoomBy(d.scaleFactor); changed(); return true }
+        private var lastX = 0f
+        private var lastY = 0f
+        override fun onScaleBegin(d: ScaleGestureDetector): Boolean { lastX = d.focusX; lastY = d.focusY; return true }
+        override fun onScale(d: ScaleGestureDetector): Boolean {
+            camera.zoomBy(d.scaleFactor, fx = d.focusX - hud.anchorX, fy = d.focusY - hud.anchorY)
+            // Đang xem chỗ khác thì hai ngón vừa chụm vừa kéo được.
+            if (camera.free) camera.panBy(d.focusX - lastX, d.focusY - lastY, SystemClock.elapsedRealtime())
+            lastX = d.focusX
+            lastY = d.focusY
+            changed()
+            return true
+        }
     }).apply { isQuickScaleEnabled = false }
 
     private val taps = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
-        override fun onDown(e: MotionEvent) = true
+        override fun onDown(e: MotionEvent): Boolean { camera.halt(); return true }
         override fun onDoubleTap(e: MotionEvent): Boolean { zoom(1.6f); return true }
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
             if (e2.pointerCount > 1 || scaler.isInProgress) return true
-            camera.panBy(-dx, -dy, maxOf(width, height) * 1.0f, SystemClock.elapsedRealtime())
+            camera.panBy(-dx, -dy, SystemClock.elapsedRealtime())
             changed()
+            return true
+        }
+        override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+            if (e2.pointerCount > 1 || scaler.isInProgress) return true
+            camera.fling(vx, vy)
+            invalidate()
             return true
         }
     })

@@ -10,9 +10,11 @@ import kotlin.math.sin
 /**
  * Vị trí xe tại một khung hình.
  * @param travelled mét đã đi kể từ lần định vị gần nhất.
+ * @param heading hướng mũi tên xe, đổi ngay theo con quay.
+ * @param course hướng xe chạy trên đường, dùng để xoay bản đồ. Không đổi khi chỉ xoay điện thoại; NaN khi xe đứng yên.
  * @param next đỉnh kế tiếp trên tuyến phía trước, 0 khi xe không bám tuyến.
  */
-class Pose(val lat: Double, val lon: Double, val heading: Float, val travelled: Float = 0f, val next: Int = 0)
+class Pose(val lat: Double, val lon: Double, val heading: Float, val travelled: Float = 0f, val next: Int = 0, val course: Float = Float.NaN)
 
 /**
  * GPS chỉ cho vị trí mỗi giây một lần. Giữa hai lần, cho xe chạy tiếp dọc đường đang khớp theo tốc độ hiện tại;
@@ -64,22 +66,19 @@ class MotionModel {
         val dist = if (moving) fix.speedMps * age else 0.0
         val steady = fix.speedMps >= AlertEngine.MIN_MOVING
 
-        // Bám tuyến, trừ khi con quay cho thấy xe đã rẽ khỏi tuyến.
+        // Bám tuyến, trừ khi GPS cho thấy xe đã rẽ. Không hỏi con quay: người dùng có thể chỉ đang xoay điện thoại.
+        val gps = s.heading.toDouble()
         val has = s.road != null && px.size > 1
         var i = 0
         var follow = has
         if (has) {
             while (i < px.size - 2 && cum[i + 1] < dist) i++
-            val h = (if (steady && !sensor.isNaN()) sensor else s.heading).toDouble()
-            follow = !steady || (0..minOf(i + 1, px.size - 2)).any { Geo.angle(dir(it), h) <= (if (sensor.isNaN()) LEAVE_GPS else LEAVE) }
+            follow = !steady || (0..minOf(i + 1, px.size - 2)).any { Geo.angle(dir(it), gps) <= LEAVE }
         }
 
-        val aim = when {
-            !sensor.isNaN() -> sensor.toDouble()
-            // Không có con quay: đường thẳng thì theo đường, bắt đầu rẽ thì tin GPS.
-            follow && steady && Geo.angle(dir(0), s.heading.toDouble()) <= 12 -> dir(i)
-            else -> s.heading.toDouble()
-        }
+        // Đường thẳng thì theo đường cho khỏi rung, bắt đầu rẽ thì tin GPS.
+        val course = if (follow && steady && Geo.angle(dir(0), gps) <= 12) dir(i) else gps
+        val aim = if (sensor.isNaN()) course else sensor.toDouble()
         val e: Double
         val n: Double
         if (follow) {
@@ -88,7 +87,7 @@ class MotionModel {
             e = px[i] + (px[i + 1] - px[i]) * f
             n = py[i] + (py[i + 1] - py[i]) * f
         } else {
-            val r = Math.toRadians(aim)
+            val r = Math.toRadians(course)
             e = sin(r) * dist
             n = cos(r) * dist
         }
@@ -114,7 +113,7 @@ class MotionModel {
         val turn = if (heading.isNaN()) 0.0 else Geo.turn(aim - heading)
         heading = if (heading.isNaN()) aim else Geo.norm(heading + turn * (1 - exp(-dt / (if (sensor.isNaN()) 200.0 else 90.0))))
         active = (moving && age < MAX_AGE) || abs(turn) > 0.3 || hypot(offE, offN) * left > 0.2
-        return Pose(lat, lon, heading.toFloat(), dist.toFloat(), if (follow) i + 1 else 0)
+        return Pose(lat, lon, heading.toFloat(), dist.toFloat(), if (follow) i + 1 else 0, if (steady) course.toFloat() else Float.NaN)
     }
 
     private companion object {
@@ -122,9 +121,8 @@ class MotionModel {
         const val CREEP = 0.8f
         /** Mất GPS quá số giây này thì dừng xe tại chỗ, không đoán tiếp. */
         const val MAX_AGE = 2.5
-        /** Lệch quá số độ này so với tuyến là đã rẽ. Hướng GPS trễ nên phải nhạy hơn. */
-        const val LEAVE = 40.0
-        const val LEAVE_GPS = 20.0
+        /** Lệch quá số độ này so với tuyến là đã rẽ. Hướng GPS trễ nên phải nhạy. */
+        const val LEAVE = 20.0
         const val JUMP = 60.0
         const val SETTLE_MS = 350.0
     }

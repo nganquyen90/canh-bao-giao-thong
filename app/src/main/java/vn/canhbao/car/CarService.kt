@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.Choreographer
@@ -35,7 +37,9 @@ import vn.canhbao.R
 import vn.canhbao.core.DriveState
 import vn.canhbao.core.Event
 import vn.canhbao.core.Kind
+import vn.canhbao.core.MapTiles
 import vn.canhbao.core.MotionModel
+import vn.canhbao.data.DataStore
 import vn.canhbao.data.Prefs
 import vn.canhbao.drive.DriveHub
 import vn.canhbao.drive.DriveService
@@ -57,7 +61,8 @@ class DriveSession : Session() {
 }
 
 class DriveScreen(ctx: CarContext) : Screen(ctx), DefaultLifecycleObserver, SurfaceCallback, DriveHub.Listener {
-    private val hud = HudRenderer()
+    private val main = Handler(Looper.getMainLooper())
+    private val hud = HudRenderer(MapTiles(DataStore, HudRenderer.loader, { DataStore.generation }) { main.post(::schedule) })
     private var surface: Surface? = null
     private var width = 0
     private var height = 0
@@ -111,6 +116,7 @@ class DriveScreen(ctx: CarContext) : Screen(ctx), DefaultLifecycleObserver, Surf
             ActionStrip.Builder()
                 .addAction(Action.Builder().setIcon(icon(R.drawable.ic_add_camera)).setOnClickListener(::reportCamera).build())
                 .addAction(Action.Builder().setIcon(icon(if (muted) R.drawable.ic_volume_off else R.drawable.ic_volume_on)).setOnClickListener(::toggleVoice).build())
+                .addAction(Action.Builder().setIcon(icon(R.drawable.ic_north)).setOnClickListener(::toggleNorth).build())
                 .build(),
         )
         // Xe đời cũ không có kéo, phóng to bản đồ. Phải có nút kéo thì xe mới chuyển thao tác chạm cho app.
@@ -155,8 +161,17 @@ class DriveScreen(ctx: CarContext) : Screen(ctx), DefaultLifecycleObserver, Surf
         invalidate()
     }
 
+    private fun toggleNorth() {
+        val p = Prefs(carContext)
+        p.northUp = !p.northUp
+        camera.northUp = p.northUp
+        if (!p.northUp) camera.follow()
+        CarToast.makeText(carContext, if (p.northUp) "Bản đồ để hướng bắc ở trên" else "Bản đồ xoay theo hướng xe chạy", CarToast.LENGTH_SHORT).show()
+        schedule()
+    }
+
     // ---------- Trạng thái ----------
-    override fun onState(state: DriveState) { motion.onState(state); schedule() }
+    override fun onState(state: DriveState) { camera.northUp = Prefs(carContext).northUp; motion.onState(state); schedule() }
     override fun onHeading() = schedule()
 
     override fun onEvents(events: List<Event>) {
@@ -195,11 +210,17 @@ class DriveScreen(ctx: CarContext) : Screen(ctx), DefaultLifecycleObserver, Surf
     }
 
     override fun onScroll(distanceX: Float, distanceY: Float) {
-        camera.panBy(-distanceX, -distanceY, maxOf(width, height).toFloat(), SystemClock.elapsedRealtime())
+        camera.halt()
+        camera.panBy(-distanceX, -distanceY, SystemClock.elapsedRealtime())
         schedule()
     }
 
-    override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) { camera.zoomBy(scaleFactor); schedule() }
+    override fun onFling(velocityX: Float, velocityY: Float) { camera.fling(velocityX, velocityY); schedule() }
+
+    override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) {
+        camera.zoomBy(scaleFactor, fx = focusX - hud.anchorX, fy = focusY - hud.anchorY)
+        schedule()
+    }
 
     private fun schedule() {
         if (ticking || !visible || surface == null) return
@@ -219,6 +240,8 @@ class DriveScreen(ctx: CarContext) : Screen(ctx), DefaultLifecycleObserver, Surf
         try {
             val canvas = lock(s) ?: return
             val now = SystemClock.elapsedRealtime()
+            hud.config = DriveHub.mapConfig
+            hud.userCameras = DriveHub.userCameras
             try {
                 hud.draw(canvas, area, density, DriveHub.state, carContext.isDarkMode, null, motion.frame(now, DriveHub.headingNow(now)), camera, now)
             } finally {

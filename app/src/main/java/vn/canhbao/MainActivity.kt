@@ -43,6 +43,7 @@ class MainActivity : Activity(), DriveHub.Listener {
     private lateinit var map: MapView
     private lateinit var mapButtons: LinearLayout
     private lateinit var recenter: Button
+    private lateinit var direction: Button
     private lateinit var toggle: Button
     private lateinit var prefs: Prefs
     private val dp get() = resources.displayMetrics.density
@@ -55,10 +56,13 @@ class MainActivity : Activity(), DriveHub.Listener {
         window.attributes = window.attributes.apply { preferredRefreshRate = 60f }
         map = MapView(this) { recenter.visibility = if (map.camera.moved) View.VISIBLE else View.GONE }
         recenter = mapButton("Về xe", "Đưa bản đồ về vị trí xe") { map.recenter() }.apply { visibility = View.GONE; textSize = 13f }
+        direction = mapButton("", "Đổi cách xoay bản đồ") { prefs.northUp = !prefs.northUp; applyDirection(); toast(if (prefs.northUp) "Bản đồ đứng yên, hướng bắc ở trên" else "Bản đồ xoay theo hướng xe chạy") }.apply { textSize = 13f }
+        applyDirection()
         mapButtons = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.END
-            addView(recenter, buttonSize(72))
+            addView(recenter, buttonSize(72)) // ẩn hiện, nên nằm trên cùng cho các nút khác đứng yên
+            addView(direction, buttonSize(72))
             addView(mapButton("+", "Phóng to bản đồ") { map.zoom(1.5f) }, buttonSize(48))
             addView(mapButton("−", "Thu nhỏ bản đồ") { map.zoom(1 / 1.5f) }, buttonSize(48))
         }
@@ -115,6 +119,11 @@ class MainActivity : Activity(), DriveHub.Listener {
     }
 
     override fun onHeading() = map.invalidate()
+
+    private fun applyDirection() {
+        direction.text = if (prefs.northUp) "Bắc" else "Theo xe"
+        map.northUp(prefs.northUp)
+    }
 
     private fun notice() {
         AlertDialog.Builder(this).setTitle("Trước khi dùng").setCancelable(false)

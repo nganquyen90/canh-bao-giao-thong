@@ -13,11 +13,8 @@ import kotlin.math.roundToInt
  */
 class AlertEngine(source: TileSource) {
     var config = EngineConfig()
-        set(v) { field = v; scene = null }
     /** Điểm người dùng tự lưu trên máy. */
     var userPois: List<Poi> = emptyList()
-        set(v) { field = v; scene = null }
-    private var scene: MapScene? = null
 
     private val map = RoadMap(source)
     private class Match(val road: Road, val seg: Int, val t: Double, val forward: Boolean, val connected: Boolean) {
@@ -35,7 +32,7 @@ class AlertEngine(source: TileSource) {
     private var lastOverMs = -60_000L
     private val seen = HashMap<Long, Seen>()
 
-    fun reloadData() { map.clear(); match = null; scene = null }
+    fun reloadData() { map.clear(); match = null }
 
     fun update(fix: Fix): Pair<DriveState, List<Event>> {
         map.moveTo(fix.lat, fix.lon)
@@ -58,17 +55,10 @@ class AlertEngine(source: TileSource) {
 
         val state = DriveState(
             fix = fix, heading = if (heading.isNaN()) 0f else heading, speedKmh = kmh, road = m?.road, limit = limit, over = over,
-            upcoming = ahead.take(4), scene = sceneAt(fix),
+            upcoming = ahead.take(4),
             path = path.map { GeoPoint(it.lat, it.lon) }, covered = map.covered,
         )
         return state to events
-    }
-
-    /** Dựng lại bản đồ vẽ khi xe đã đi xa gốc cũ hoặc vừa đổi cài đặt. */
-    private fun sceneAt(fix: Fix): MapScene {
-        scene?.let { if (Geo.dist(it.lat0, it.lon0, fix.lat, fix.lon) < MapScene.REBUILD) return it }
-        val cams = (map.poisWithin(fix.lat, fix.lon, MapScene.FAR) + userPois).filter { it.kind.camera && relevant(it) }
-        return MapScene.build(map, fix.lat, fix.lon, cams).also { scene = it }
     }
 
     // ---------- 1. Khớp đường ----------
@@ -184,7 +174,7 @@ class AlertEngine(source: TileSource) {
     // ---------- 3. Điểm phía trước ----------
     private fun relevant(p: Poi): Boolean {
         val truck = config.vehicle.isTruck
-        if (p.kind.camera) return config.cameras && (config.plannedCameras || !p.planned)
+        if (p.kind.camera) return config.showsCamera(p)
         if (p.truckOnly && !truck) return false
         return when (p.kind) {
             Kind.NO_LEFT, Kind.NO_RIGHT, Kind.NO_UTURN, Kind.NO_STRAIGHT, Kind.ONLY_LEFT, Kind.ONLY_RIGHT, Kind.ONLY_STRAIGHT -> config.turnSigns

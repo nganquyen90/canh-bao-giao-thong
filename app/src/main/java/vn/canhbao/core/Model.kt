@@ -141,14 +141,12 @@ data class DriveState(
     val limit: Limit?,
     val over: Over,
     val upcoming: List<Upcoming>,
-    /** Bản đồ quanh xe để vẽ. */
-    val scene: MapScene?,
     val path: List<GeoPoint>,
     /** Đã có dữ liệu bản đồ tại vị trí này chưa. */
     val covered: Boolean,
 ) {
     companion object {
-        val EMPTY = DriveState(null, 0f, 0, null, null, Over.NONE, emptyList(), null, emptyList(), false)
+        val EMPTY = DriveState(null, 0f, 0, null, null, Over.NONE, emptyList(), emptyList(), false)
     }
 }
 
@@ -160,4 +158,6 @@ data class EngineConfig(
     val plannedCameras: Boolean = true,
     val turnSigns: Boolean = true,
     val accessSigns: Boolean = true,
-)
+) {
+    fun showsCamera(p: Poi) = cameras && (plannedCameras || !p.planned)
+}

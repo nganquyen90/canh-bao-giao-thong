@@ -13,6 +13,8 @@ class Prefs(ctx: Context) {
     var plannedCameras by Bool("plannedCameras", true)
     var turnSigns by Bool("turnSigns", true)
     var accessSigns by Bool("accessSigns", true)
+    /** Bản đồ luôn để hướng bắc ở trên thay vì hướng xe chạy. */
+    var northUp by Bool("northUp", false)
     var wifiOnly by Bool("wifiOnly", true)
 
     var vehicle: Vehicle

@@ -10,13 +10,19 @@ import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
 import vn.canhbao.core.DriveState
+import vn.canhbao.core.EngineConfig
+import vn.canhbao.core.Geo
 import vn.canhbao.core.Kind
 import vn.canhbao.core.LimitSource
+import vn.canhbao.core.MapTiles
 import vn.canhbao.core.Over
 import vn.canhbao.core.Poi
 import vn.canhbao.core.Pose
 import vn.canhbao.core.Road
 import vn.canhbao.core.Upcoming
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.hypot
@@ -25,7 +31,15 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Vẽ toàn bộ màn hình lái xe. Dùng chung cho điện thoại và bề mặt bản đồ của Android Auto. */
-class HudRenderer {
+class HudRenderer(private val tiles: MapTiles) {
+    var config = EngineConfig()
+    var userCameras: List<Poi> = emptyList()
+    /** Chỗ vẽ xe trên màn hình khi bản đồ đi theo xe. */
+    var anchorX = 0f
+        private set
+    var anchorY = 0f
+        private set
+
     private class Theme(val bg: Int, val road: Int, val casing: Int, val major: Int, val motorway: Int, val panel: Int, val text: Int, val dim: Int)
 
     private val light = Theme(0xFFE9EDF0.toInt(), Color.WHITE, 0xFFC4CCD3.toInt(), 0xFFFFE3A3.toInt(), 0xFFF7B267.toInt(), 0xF2FFFFFF.toInt(), 0xFF14202B.toInt(), 0xFF5B6B7A.toInt())
@@ -42,12 +56,11 @@ class HudRenderer {
     // Đường vẽ bằng đoạn thẳng và chấm tròn ở chỗ gập: nhẹ hơn nhiều so với nét liền có bo góc.
     private val seg = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT }
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val layers = ArrayList<Layer>()
+    // Mỗi loại đường một lớp, đường nhỏ vẽ trước để đường lớn nằm trên.
+    private val layers = Array(CLASSES * 2) { Layer(it / 2, it % 2 == 0) }
 
     /** Các đường cùng loại đang nằm trong màn hình, đã đổi sang điểm ảnh. */
-    private class Layer {
-        var cls = 0
-        var link = false
+    private class Layer(val cls: Int, val link: Boolean) {
         var lines = FloatArray(1024)
         var lineCount = 0
         var dots = FloatArray(512)
@@ -67,7 +80,7 @@ class HudRenderer {
      * @param area vùng không bị nút của xe che. @param d mật độ điểm ảnh.
      * @param pose vị trí xe tại khung hình này, bỏ trống thì vẽ đúng chỗ định vị gần nhất.
      */
-    fun draw(c: Canvas, area: Rect, d: Float, s: DriveState, night: Boolean, message: String? = null, pose: Pose? = null, camera: MapCamera? = null, now: Long = 0L) {
+    fun draw(c: Canvas, area: Rect, d: Float, s: DriveState, night: Boolean, message: String? = null, pose: Pose? = null, camera: MapCamera = MapCamera(), now: Long = 0L) {
         val t = if (night) dark else light
         c.drawColor(t.bg)
         val a = if (area.isEmpty) Rect(0, 0, c.width, c.height) else area
@@ -76,11 +89,12 @@ class HudRenderer {
         val cx = if (wide) a.left + a.width() * 0.62f else a.exactCenterX()
         val cy = a.top + a.height() * (if (wide) 0.72f else 0.60f)
         val fix = s.fix
-        val p = pose ?: fix?.let { Pose(it.lat, it.lon, s.heading) }
-        if (p != null) {
-            val scale = camera?.scale(s.speedKmh, now) ?: MapCamera.auto(s.speedKmh)
-            map(c, t, d, s, p, scale, cx + (camera?.panX ?: 0f), cy + (camera?.panY ?: 0f))
-        }
+        val p = pose ?: fix?.let { Pose(it.lat, it.lon, s.heading, course = s.heading) }
+        anchorX = cx
+        anchorY = cy
+        camera.frame(p, s.speedKmh, d, now)
+        // Mất GPS vẫn giữ bản đồ đang xem.
+        if (!camera.lat.isNaN()) map(c, t, d, s, p, camera, cx, cy)
         speedPanel(c, t, d, a, wide, s)
         banner(c, t, d, a, wide, s, message ?: status(s), p?.travelled ?: 0f)
     }
@@ -91,82 +105,103 @@ class HudRenderer {
         else -> null
     }
 
-    /** @param scale điểm ảnh trên mét, chưa nhân mật độ. @param cx,cy chỗ vẽ xe. */
-    private fun map(c: Canvas, t: Theme, d: Float, s: DriveState, pose: Pose, scale: Float, cx: Float, cy: Float) {
-        val sc = s.scene ?: return
+    /** @param pose null khi chưa có GPS: vẫn vẽ bản đồ, không vẽ xe. @param cx,cy chỗ vẽ điểm camera đang nhìn. */
+    private fun map(c: Canvas, t: Theme, d: Float, s: DriveState, pose: Pose?, cam: MapCamera, cx: Float, cy: Float) {
+        val scale = cam.scale
         val ppm = scale * d
-        val rad = Math.toRadians(pose.heading.toDouble())
+        val rad = Math.toRadians(cam.bearing)
         val co = (cos(rad) * ppm).toFloat()
         val si = (sin(rad) * ppm).toFloat()
-        val x0 = sc.x(pose.lon)
-        val y0 = sc.y(pose.lat)
-        fun sx(x: Float, y: Float) = cx + (x - x0) * co - (y - y0) * si
-        fun sy(x: Float, y: Float) = cy - (x - x0) * si - (y - y0) * co
+        val kLon = Geo.mLon(cam.lat)
+        // Đông, bắc tính bằng mét so với điểm đang nhìn.
+        fun east(lon: Double) = ((lon - cam.lon) * kLon).toFloat()
+        fun north(lat: Double) = ((lat - cam.lat) * Geo.M_LAT).toFloat()
+        fun sx(e: Float, n: Float) = cx + e * co - n * si
+        fun sy(e: Float, n: Float) = cy - e * si - n * co
 
-        // Chỉ lấy đường chạm vào vòng tròn quanh xe phủ kín màn hình.
+        // Chỉ lấy đường chạm vào vòng tròn phủ kín màn hình.
         val reach = hypot(max(cx, c.width - cx), max(cy, c.height - cy)) / ppm + 30f
-        var used = 0
-        var cur: Layer? = null
-        for (r in sc.roads) {
-            // Thu nhỏ nhiều thì bỏ đường nhỏ cho đỡ rối.
-            if (scale < 0.30f && r.cls > Road.TERTIARY || scale < 0.20f && r.cls > Road.SECONDARY) continue
-            if (r.maxX < x0 - reach || r.minX > x0 + reach || r.maxY < y0 - reach || r.minY > y0 + reach) continue
-            var l = cur
-            if (l == null || l.cls != r.cls || l.link != r.link) {
-                if (used == layers.size) layers += Layer()
-                l = layers[used++]
-                l.cls = r.cls; l.link = r.link; l.lineCount = 0; l.dotCount = 0
-                cur = l
+        // Thu nhỏ nhiều thì bỏ đường nhỏ cho đỡ rối.
+        val smallest = when { scale < 0.05f -> Road.PRIMARY; scale < 0.20f -> Road.SECONDARY; scale < 0.30f -> Road.TERTIARY; else -> CLASSES - 1 }
+        val dots = scale >= 0.10f
+        for (l in layers) { l.lineCount = 0; l.dotCount = 0 }
+        val near = tiles.around(cam.lat, cam.lon, reach * 1.15 + 300)
+        val shrink = (kLon / Geo.M_LAT).toFloat() // xem SceneRoad
+        for (tile in near) {
+            val e0 = east(tile.lon0)
+            val n0 = north(tile.lat0)
+            for (r in tile.roads) {
+                if (r.cls > smallest || r.link && scale < 0.05f) continue
+                if (e0 + r.maxX * shrink < -reach || e0 + r.minX * shrink > reach || n0 + r.maxY < -reach || n0 + r.minY > reach) continue
+                val l = layers[min(r.cls, CLASSES - 1) * 2 + (if (r.link) 0 else 1)]
+                val last = r.x.size - 1
+                var e = e0 + r.x[0] * shrink
+                var n = n0 + r.y[0]
+                var ax = sx(e, n)
+                var ay = sy(e, n)
+                for (i in 1..last) {
+                    e = e0 + r.x[i] * shrink
+                    n = n0 + r.y[i]
+                    val bx = sx(e, n)
+                    val by = sy(e, n)
+                    // Hai đỉnh sát nhau dưới 2 điểm ảnh thì gộp lại, nhìn không khác mà nhẹ hơn nhiều khi thu nhỏ.
+                    if (i < last && abs(bx - ax) < 2f && abs(by - ay) < 2f) continue
+                    l.line(ax, ay, bx, by)
+                    ax = bx; ay = by
+                }
+                if (dots) for (i in r.joints) { e = e0 + r.x[i] * shrink; n = n0 + r.y[i]; l.dot(sx(e, n), sy(e, n)) }
             }
-            var ax = sx(r.x[0], r.y[0])
-            var ay = sy(r.x[0], r.y[0])
-            for (i in 1 until r.x.size) {
-                val bx = sx(r.x[i], r.y[i])
-                val by = sy(r.x[i], r.y[i])
-                l.line(ax, ay, bx, by)
-                ax = bx; ay = by
-            }
-            for (i in r.joints) l.dot(sx(r.x[i], r.y[i]), sy(r.x[i], r.y[i]))
         }
-        val thick = sqrt(scale / 0.95f).coerceIn(0.4f, 1.5f)
-        for (pass in 0..1) for (n in 0 until used) {
+        val thick = sqrt(scale / 0.95f).coerceIn(0.2f, 1.5f)
+        val casing = 2.5f * d * min(1f, thick / 0.4f)
+        for (pass in 0..1) for (n in layers.indices.reversed()) {
             val l = layers[n]
+            if (l.lineCount == 0) continue
             val base = when (l.cls) { Road.MOTORWAY -> 11f; Road.TRUNK -> 10f; Road.PRIMARY -> 9f; Road.SECONDARY -> 7.5f; Road.TERTIARY -> 6f; else -> 4.5f }
-            val w = d * base * thick * (if (l.link) 0.7f else 1f) + (if (pass == 0) 2.5f * d else 0f)
+            val w = d * base * thick * (if (l.link) 0.7f else 1f) + (if (pass == 0) casing else 0f)
             val color = if (pass == 0) t.casing else when (l.cls) { Road.MOTORWAY -> t.motorway; Road.TRUNK, Road.PRIMARY -> t.major; else -> t.road }
             seg.strokeWidth = w; seg.color = color
             c.drawLines(l.lines, 0, l.lineCount, seg)
             dot.strokeWidth = w; dot.color = color
             c.drawPoints(l.dots, 0, l.dotCount, dot)
         }
+        val carX = if (pose == null) 0f else sx(east(pose.lon), north(pose.lat))
+        val carY = if (pose == null) 0f else sy(east(pose.lon), north(pose.lat))
         // Tuyến phía trước, bắt đầu từ chỗ xe đang vẽ.
-        if (s.path.size > 1) {
+        if (pose != null && s.path.size > 1) {
             path.rewind()
-            path.moveTo(cx, cy)
-            for (i in max(1, pose.next) until s.path.size) { val p = s.path[i]; val x = sc.x(p.lon); val y = sc.y(p.lat); path.lineTo(sx(x, y), sy(x, y)) }
-            line.color = blue; line.alpha = 150; line.strokeWidth = 4f * d
+            path.moveTo(carX, carY)
+            for (i in max(1, pose.next) until s.path.size) { val e = east(s.path[i].lon); val n = north(s.path[i].lat); path.lineTo(sx(e, n), sy(e, n)) }
+            line.color = blue; line.alpha = 150; line.strokeWidth = 4f * d * thick.coerceIn(0.5f, 1f)
             c.drawPath(path, line)
             line.alpha = 255
         }
         // Biển sắp gặp vẽ rõ, còn lại chỉ vẽ camera để màn hình không rối.
-        val far = 9f * d * thick
-        for (p in sc.cameras) {
-            if (s.upcoming.any { it.poi.key == p.key }) continue
-            val x = sc.x(p.lon)
-            val y = sc.y(p.lat)
-            val px = sx(x, y)
-            val py = sy(x, y)
-            if (px > -far && py > -far && px < c.width + far && py < c.height + far) camera(c, p, px, py, far, 150)
+        val small = 9f * d * max(0.3f, thick)
+        fun mark(p: Poi) {
+            if (!config.showsCamera(p) || s.upcoming.any { it.poi.key == p.key }) return
+            val e = east(p.lon)
+            val n = north(p.lat)
+            val x = sx(e, n)
+            val y = sy(e, n)
+            if (x > -small && y > -small && x < c.width + small && y < c.height + small) camera(c, p, x, y, small, 150)
         }
-        for (u in s.upcoming) { val x = sc.x(u.poi.lon); val y = sc.y(u.poi.lat); sign(c, d, u.poi, sx(x, y), sy(x, y), 15f * d) }
+        for (tile in near) for (p in tile.cameras) mark(p)
+        for (p in userCameras) mark(p)
+        for (u in s.upcoming) { val e = east(u.poi.lon); val n = north(u.poi.lat); sign(c, d, u.poi, sx(e, n), sy(e, n), 15f * d) }
 
-        // Xe.
-        path.rewind()
-        path.moveTo(cx, cy - 15f * d); path.lineTo(cx + 11f * d, cy + 12f * d); path.lineTo(cx, cy + 6f * d); path.lineTo(cx - 11f * d, cy + 12f * d); path.close()
+        // Xe: mũi tên xoay theo hướng xe, bản đồ đứng yên.
+        if (pose == null) return
         fill.color = Color.WHITE; fill.style = Paint.Style.FILL
-        c.drawCircle(cx, cy, 20f * d, fill)
+        c.drawCircle(carX, carY, 20f * d, fill)
+        path.rewind()
+        path.moveTo(0f, -15f * d); path.lineTo(11f * d, 12f * d); path.lineTo(0f, 6f * d); path.lineTo(-11f * d, 12f * d); path.close()
         fill.color = blue
+        c.save()
+        c.translate(carX, carY)
+        c.rotate((pose.heading - cam.bearing).toFloat())
         c.drawPath(path, fill)
+        c.restore()
     }
 
     private fun speedPanel(c: Canvas, t: Theme, d: Float, a: Rect, wide: Boolean, s: DriveState) {
@@ -346,4 +381,10 @@ class HudRenderer {
     }
 
     private fun num(v: Int) = if (v % 10 == 0) "${v / 10}" else "${v / 10},${v % 10}"
+
+    companion object {
+        private const val CLASSES = 8
+        /** Luồng nền nạp ô bản đồ, dùng chung cho điện thoại và màn hình xe. */
+        val loader: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "map").apply { isDaemon = true; priority = Thread.MIN_PRIORITY + 1 } }
+    }
 }

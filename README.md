@@ -9,7 +9,7 @@ App Android nhắc giới hạn tốc độ, camera phạt nguội và biển c�
 3. Mở app, cấp quyền **Vị trí chính xác** và **Thông báo**.
 4. Nếu không nghe giọng nói: Cài đặt máy > Chuyển văn bản thành giọng nói > tải tiếng Việt.
 
-Bản đồ trên điện thoại: chụm hai ngón hoặc bấm **+ / −** để phóng to, thu nhỏ; kéo một ngón để xem chỗ khác; bấm **Về xe** để quay lại.
+Bản đồ trên điện thoại: chụm hai ngón hoặc bấm **+ / −** để phóng to, thu nhỏ; kéo một ngón để xem chỗ khác, đi xa bao nhiêu cũng được; bấm **Về xe** để quay lại. Bản đồ xoay theo hướng xe chạy, không xoay theo điện thoại; bấm **Theo xe / Bắc** để giữ hướng bắc luôn ở trên.
 
 Cách dùng này có đủ cảnh báo trên điện thoại, giọng nói ra loa xe qua Bluetooth hoặc Android Auto.
 

@@ -31,8 +31,10 @@ import vn.canhbao.core.Event
 import vn.canhbao.core.Fix
 import vn.canhbao.core.Geo
 import vn.canhbao.core.Kind
+import vn.canhbao.core.MapTiles
 import vn.canhbao.core.Over
 import vn.canhbao.core.Poi
+import vn.canhbao.core.Pose
 import vn.canhbao.core.TileCodec
 import vn.canhbao.core.TileSource
 import vn.canhbao.ui.HudRenderer
@@ -87,27 +89,38 @@ class CarScreenTest {
         shot("xe-1920x720-qua-toc-do", 1920, 720, 1.33f, s.copy(speedKmh = 62, over = Over.OVER), true)
         shot("xe-1280x720-thu-nho", 1280, 720, 1.33f, s, false, MapCamera().apply { zoomBy(0.25f) })
         shot("xe-1280x720-phong-to", 1280, 720, 1.33f, s, false, MapCamera().apply { zoomBy(2.5f) })
+        // Kéo đi xa 30 km về phía nam rồi thu nhỏ cả vùng: vẫn phải có đường.
+        val far = MapCamera().apply {
+            northUp = true
+            frame(Pose(s.fix!!.lat, s.fix!!.lon, s.heading), 0, 1.33f, 0)
+            repeat(100) { panBy(0f, -380f, 0) }
+        }
+        shot("xe-1280x720-keo-xa", 1280, 720, 1.33f, s, false, far)
+        far.zoomBy(0.03f)
+        shot("xe-1280x720-ca-vung", 1280, 720, 1.33f, s, false, far)
     }
 
     /** Cùng đường chạy với tools/smoke.sh. */
     private fun driveHaiBaTrung(): DriveState {
         val f = File(System.getProperty("dataZip") ?: "")
         assumeTrue("Chưa có dist/vn-data.zip", f.exists())
-        ZipFile(f).use { z ->
-            val e = AlertEngine(TileSource { a, b ->
-                z.getEntry(TileCodec.tileName(a, b))?.let { t -> TileCodec.decode(z.getInputStream(t).use { it.readBytes() }) }
-            })
-            val heading = Geo.bearing(21.02655, 105.84560, 21.02655 - 0.0000350, 105.84560 + 0.0000890).toFloat()
-            var s = DriveState.EMPTY
-            // Giây 24: camera kế tiếp còn khoảng 190 m, trong tầm nhìn trước 250 m ở 35 km/h.
-            for (i in 0..24) s = e.update(Fix(21.02655 - i * 0.0000350, 105.84560 + i * 0.0000890, 9.8f, heading, 6f, i * 1000L)).first
-            return s
+        val e = AlertEngine(realTiles)
+        val heading = Geo.bearing(21.02655, 105.84560, 21.02655 - 0.0000350, 105.84560 + 0.0000890).toFloat()
+        var s = DriveState.EMPTY
+        // Giây 24: camera kế tiếp còn khoảng 190 m, trong tầm nhìn trước 250 m ở 35 km/h.
+        for (i in 0..24) s = e.update(Fix(21.02655 - i * 0.0000350, 105.84560 + i * 0.0000890, 9.8f, heading, 6f, i * 1000L)).first
+        return s
+    }
+
+    private val realTiles = TileSource { a, b ->
+        ZipFile(System.getProperty("dataZip")!!).use { z ->
+            z.getEntry(TileCodec.tileName(a, b))?.let { t -> TileCodec.decode(z.getInputStream(t).use { it.readBytes() }) }
         }
     }
 
-    private fun shot(name: String, w: Int, h: Int, d: Float, s: DriveState, night: Boolean, camera: MapCamera? = null) {
+    private fun shot(name: String, w: Int, h: Int, d: Float, s: DriveState, night: Boolean, camera: MapCamera = MapCamera()) {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        HudRenderer().draw(Canvas(b), Rect(0, 0, w, h), d, s, night, camera = camera)
+        HudRenderer(MapTiles(realTiles, { it.run() })).draw(Canvas(b), Rect(0, 0, w, h), d, s, night, camera = camera)
         val dir = File(System.getProperty("shots") ?: return).apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }

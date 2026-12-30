@@ -33,7 +33,13 @@ if ! grep 'Phố Hai Bà Trưng, ' shots/thong-bao.txt; then echo 'Khớp sai đ
 # Thu nhỏ bằng nút trừ ở mép phải, rồi chạm nút "Về xe" vừa hiện ra.
 for _ in 1 2 3; do adb shell input tap 985 1686; sleep 1; done
 adb exec-out screencap -p > shots/6-thu-nho.png
-adb shell input tap 953 1392
+adb shell input tap 953 1248
+sleep 1
+# Kéo bản đồ đi thật xa: nhiều màn hình liền, phải còn đường và hiện nút "Về xe".
+for _ in 1 2 3 4 5 6; do adb shell input swipe 540 700 540 1500 250; done
+sleep 3
+adb exec-out screencap -p > shots/7-keo-xa.png
+adb shell input tap 953 1248
 sleep 1
 # Mở cài đặt, rồi xoay ngang.
 adb shell input tap 885 2250

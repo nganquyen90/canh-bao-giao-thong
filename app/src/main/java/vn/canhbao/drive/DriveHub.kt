@@ -14,12 +14,14 @@ import android.os.Looper
 import android.os.SystemClock
 import vn.canhbao.core.AlertEngine
 import vn.canhbao.core.DriveState
+import vn.canhbao.core.EngineConfig
 import vn.canhbao.core.Event
 import vn.canhbao.core.Fix
 import vn.canhbao.core.Geo
 import vn.canhbao.core.HeadingFilter
 import vn.canhbao.core.HeadingFusion
 import vn.canhbao.core.Kind
+import vn.canhbao.core.Poi
 import vn.canhbao.data.DataStore
 import vn.canhbao.data.Prefs
 import vn.canhbao.data.UserPoints
@@ -58,6 +60,11 @@ object DriveHub {
     private var toldHeading = Float.NaN
 
     @Volatile var state: DriveState = DriveState.EMPTY
+        private set
+    /** Cài đặt và camera tự lưu, để màn hình vẽ đúng những gì người dùng chọn. */
+    @Volatile var mapConfig = EngineConfig()
+        private set
+    @Volatile var userCameras: List<Poi> = emptyList()
         private set
     val running get() = holders.isNotEmpty()
     val userPoints: UserPoints? get() = points
@@ -136,6 +143,8 @@ object DriveHub {
     private fun applySettings(c: Context) {
         engine.config = Prefs(c).engineConfig()
         engine.userPois = points?.pois() ?: emptyList()
+        mapConfig = engine.config
+        userCameras = engine.userPois.filter { it.kind.camera }
     }
 
     /** Lưu điểm tại vị trí hiện tại. Trả về null nếu chưa có GPS. */
