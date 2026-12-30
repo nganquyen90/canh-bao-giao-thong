@@ -66,8 +66,8 @@ class MapTiles(
             dirty = true
         }
         if (!dirty) return ready
-        dirty = false
         if (!busy && wanted.any { !cache.containsKey(it) }) { busy = true; worker.execute(::work) }
+        dirty = false
         ready = wanted.mapNotNull { cache[it]?.tile }
         return ready
     }
