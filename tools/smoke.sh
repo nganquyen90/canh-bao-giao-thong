@@ -8,6 +8,10 @@ adb logcat -c
 adb shell am start -W -n vn.canhbao/.MainActivity
 sleep 6
 adb exec-out screencap -p > shots/1-mo-app.png
+# Kiểm ngay lúc này, để lâu thì nhật ký trôi mất.
+adb logcat -d -s DataStore > shots/du-lieu.txt
+cat shots/du-lieu.txt
+grep -q 'vn-roads.zip bản' shots/du-lieu.txt || { echo 'Không mở được gói đường nhỏ'; exit 1; }
 # Đóng thông báo lần đầu: nút dương nằm góc phải dưới hộp thoại, dùng bàn phím cho chắc.
 adb shell input keyevent KEYCODE_TAB
 adb shell input keyevent KEYCODE_ENTER

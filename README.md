@@ -31,12 +31,13 @@ Muốn thử không cần xe: dùng [Desktop Head Unit](https://developer.androi
 | Loại | Nguồn | Ghi chú |
 |---|---|---|
 | Đường, tốc độ, cấm rẽ, cấm xe, tải trọng, chiều cao | OpenStreetMap | Build lại mỗi ngày |
+| Đường nhỏ (đường liên xã, đường dân sinh) | OpenStreetMap, bản trích của [Geofabrik](https://download.geofabrik.de/asia/vietnam.html) | Chỉ để vẽ bản đồ, không dùng để cảnh báo. Dựng lại khoảng mỗi tháng |
 | Camera Hà Nội | Danh sách Công an TP Hà Nội công bố 04/2026 | 195 nút đang chạy, 276 điểm dự kiến từ 07/2026 |
 | Camera TP.HCM | PC08, theo Tuổi Trẻ 11/2025 | 28 nút |
 | Camera Hải Phòng | Công an TP Hải Phòng, theo Lao Động 09/2025 | 30 nút |
 | Tốc độ mặc định | Điều 6 Thông tư 38/2024/TT-BGTVT | Dùng khi đường chưa có số theo biển |
 
-- App tự kiểm tra dữ liệu mới mỗi 12 giờ, mặc định chỉ tải khi có Wi-Fi (khoảng 13 MB).
+- App tự kiểm tra dữ liệu mới mỗi 12 giờ, mặc định chỉ tải khi có Wi-Fi: gói cảnh báo khoảng 13 MB, gói đường nhỏ khoảng 20 MB (mỗi tháng một lần).
 - `dist/report.json` liệt kê điểm nào trong danh sách công bố chưa định vị được và lý do.
 - Danh sách camera của công an **không** tự cập nhật: khi có danh sách mới, sửa file trong `pipeline/sources/`.
 - GitHub tắt lịch chạy hằng ngày nếu kho không có thay đổi nào trong 60 ngày. Khi đó vào tab Actions bật lại.
@@ -58,6 +59,7 @@ Trong app bấm **Báo điểm** khi đang ở đó, rồi **Cài đặt > Chia 
 node pipeline/fetch-osm.mjs   # tải OSM vào pipeline/.cache
 node pipeline/build.mjs       # dựng dist/vn-data.zip
 node pipeline/check.mjs       # chặn dữ liệu hỏng
+node pipeline/roads.mjs       # tải bản trích 340 MB, dựng và kiểm tra dist/vn-roads.zip
 gradle testDebugUnitTest assembleDebug
 ```
 

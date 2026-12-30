@@ -35,6 +35,7 @@ import vn.canhbao.core.MapTiles
 import vn.canhbao.core.Over
 import vn.canhbao.core.Poi
 import vn.canhbao.core.Pose
+import vn.canhbao.core.SmallSource
 import vn.canhbao.core.TileCodec
 import vn.canhbao.core.TileSource
 import vn.canhbao.ui.HudRenderer
@@ -95,7 +96,14 @@ class CarScreenTest {
             frame(Pose(s.fix!!.lat, s.fix!!.lon, s.heading), 0, 1.33f, 0)
             repeat(100) { panBy(0f, -380f, 0) }
         }
-        shot("xe-1280x720-keo-xa", 1280, 720, 1.33f, s, false, far)
+        val b = shot("xe-1280x720-keo-xa", 1280, 720, 1.33f, s, false, far)
+        // Chỗ này không có đường lớn nào trong 900 m: có nét trên nền tức là đường nhỏ đã vẽ. Bỏ cột trái vì có đồng hồ.
+        if (File(System.getProperty("roadsZip") ?: "").exists()) {
+            val bg = 0xFFE9EDF0.toInt() // nền ban ngày của HudRenderer
+            var ink = 0
+            for (y in 0 until 720 step 2) for (x in 440 until 1280 step 2) if (b.getPixel(x, y) != bg) ink++
+            assertTrue("Phải thấy đường nhỏ, đang có $ink điểm ảnh", ink > 1000)
+        }
         far.zoomBy(0.03f)
         shot("xe-1280x720-ca-vung", 1280, 720, 1.33f, s, false, far)
     }
@@ -118,10 +126,18 @@ class CarScreenTest {
         }
     }
 
-    private fun shot(name: String, w: Int, h: Int, d: Float, s: DriveState, night: Boolean, camera: MapCamera = MapCamera()) {
+    private val smallTiles = SmallSource { a, b ->
+        val f = File(System.getProperty("roadsZip") ?: "")
+        if (!f.exists()) null else ZipFile(f).use { z ->
+            z.getEntry(TileCodec.tileName(a, b))?.let { t -> TileCodec.decodeSmall(a, b, z.getInputStream(t).use { it.readBytes() }) }
+        }
+    }
+
+    private fun shot(name: String, w: Int, h: Int, d: Float, s: DriveState, night: Boolean, camera: MapCamera = MapCamera()): Bitmap {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        HudRenderer(MapTiles(realTiles, { it.run() })).draw(Canvas(b), Rect(0, 0, w, h), d, s, night, camera = camera)
-        val dir = File(System.getProperty("shots") ?: return).apply { mkdirs() }
+        HudRenderer(MapTiles(realTiles, { it.run() }, smallSource = smallTiles)).draw(Canvas(b), Rect(0, 0, w, h), d, s, night, camera = camera)
+        val dir = File(System.getProperty("shots") ?: return b).apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return b
     }
 }

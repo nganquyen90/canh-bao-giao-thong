@@ -62,7 +62,7 @@ class DriveSession : Session() {
 
 class DriveScreen(ctx: CarContext) : Screen(ctx), DefaultLifecycleObserver, SurfaceCallback, DriveHub.Listener {
     private val main = Handler(Looper.getMainLooper())
-    private val hud = HudRenderer(MapTiles(DataStore, HudRenderer.loader, { DataStore.generation }) { main.post(::schedule) })
+    private val hud = HudRenderer(MapTiles(DataStore, HudRenderer.loader, { DataStore.mapGeneration }, DataStore.smallRoads) { main.post(::schedule) })
     private var surface: Surface? = null
     private var width = 0
     private var height = 0

@@ -22,7 +22,7 @@ import vn.canhbao.drive.DriveHub
  */
 @SuppressLint("ViewConstructor")
 class MapView(ctx: Context, private val onCameraChange: () -> Unit) : View(ctx) {
-    private val hud = HudRenderer(MapTiles(DataStore, HudRenderer.loader, { DataStore.generation }) { postInvalidate() })
+    private val hud = HudRenderer(MapTiles(DataStore, HudRenderer.loader, { DataStore.mapGeneration }, DataStore.smallRoads) { postInvalidate() })
     private val motion = MotionModel()
     private val area = Rect()
     val camera = MapCamera()

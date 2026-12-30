@@ -67,3 +67,43 @@ export function decodeTile(b) {
   if (o !== b.length) throw new Error('thừa byte');
   return { roads, pois };
 }
+
+// ---------- Ô đường nhỏ (vn-roads.zip), khớp với TileCodec.decodeSmall ----------
+// Chỉ có hình: mỗi ô chia SMALL_CELLS x SMALL_CELLS vùng, toạ độ tính từ góc tây nam của ô, ghi chênh lệch bằng varint.
+export const SMALL_MAGIC = 0x56525331; // "VRS1"
+export const SMALL_UNIT = 1e-5;        // độ, khoảng 1,1 m
+export const SMALL_CELLS = 5;
+
+/** cells: mảng các vùng, mỗi vùng là danh sách đường [lat, lon, lat, lon, ...] hoặc null. */
+export function encodeSmall(cells) {
+  const o = [];
+  const u = n => { while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); };
+  const z = n => u(n < 0 ? -n * 2 - 1 : n * 2);
+  const full = cells.filter(c => c?.length);
+  u(full.length);
+  for (const roads of full) {
+    u(roads.length);
+    let a = 0, b = 0;
+    for (const r of roads) {
+      u(r.length / 2);
+      for (let i = 0; i < r.length; i += 2) { z(r[i] - a); z(r[i + 1] - b); a = r[i]; b = r[i + 1]; }
+    }
+  }
+  const h = Buffer.alloc(4); h.writeInt32BE(SMALL_MAGIC);
+  return Buffer.concat([h, Buffer.from(o)]);
+}
+
+export function decodeSmall(b) {
+  if (b.readInt32BE(0) !== SMALL_MAGIC) throw new Error('sai định dạng');
+  let p = 4;
+  const u = () => { let r = 0, s = 0, c; do { c = b[p++]; r |= (c & 127) << s; s += 7; } while (c & 128); return r; };
+  const z = () => { const n = u(); return n & 1 ? -((n + 1) >> 1) : n >> 1; };
+  const cells = [];
+  for (let k = u(); k > 0; k--) {
+    const roads = []; let x = 0, y = 0;
+    for (let n = u(); n > 0; n--) { const r = []; for (let m = u(); m > 0; m--) { x += z(); y += z(); r.push(x, y); } roads.push(r); }
+    cells.push(roads);
+  }
+  if (p !== b.length) throw new Error('thừa byte');
+  return cells;
+}

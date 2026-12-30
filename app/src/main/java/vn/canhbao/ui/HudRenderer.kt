@@ -40,10 +40,10 @@ class HudRenderer(private val tiles: MapTiles) {
     var anchorY = 0f
         private set
 
-    private class Theme(val bg: Int, val road: Int, val casing: Int, val major: Int, val motorway: Int, val panel: Int, val text: Int, val dim: Int)
+    private class Theme(val bg: Int, val road: Int, val casing: Int, val major: Int, val motorway: Int, val panel: Int, val text: Int, val dim: Int, val small: Int)
 
-    private val light = Theme(0xFFE9EDF0.toInt(), Color.WHITE, 0xFFC4CCD3.toInt(), 0xFFFFE3A3.toInt(), 0xFFF7B267.toInt(), 0xF2FFFFFF.toInt(), 0xFF14202B.toInt(), 0xFF5B6B7A.toInt())
-    private val dark = Theme(0xFF10171E.toInt(), 0xFF34424F.toInt(), 0xFF0A0F14.toInt(), 0xFF5A5338.toInt(), 0xFF7A5227.toInt(), 0xF21B2630.toInt(), 0xFFF2F6F9.toInt(), 0xFF9DB0C0.toInt())
+    private val light = Theme(0xFFE9EDF0.toInt(), Color.WHITE, 0xFFC4CCD3.toInt(), 0xFFFFE3A3.toInt(), 0xFFF7B267.toInt(), 0xF2FFFFFF.toInt(), 0xFF14202B.toInt(), 0xFF5B6B7A.toInt(), 0xFFD0D8DE.toInt())
+    private val dark = Theme(0xFF10171E.toInt(), 0xFF34424F.toInt(), 0xFF0A0F14.toInt(), 0xFF5A5338.toInt(), 0xFF7A5227.toInt(), 0xF21B2630.toInt(), 0xFFF2F6F9.toInt(), 0xFF9DB0C0.toInt(), 0xFF25313C.toInt())
     private val red = 0xFFD7261E.toInt()
     private val amber = 0xFFE58A00.toInt()
     private val blue = 0xFF1769D2.toInt()
@@ -58,6 +58,8 @@ class HudRenderer(private val tiles: MapTiles) {
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     // Mỗi loại đường một lớp, đường nhỏ vẽ trước để đường lớn nằm trên.
     private val layers = Array(CLASSES * 2) { Layer(it / 2, it % 2 == 0) }
+    /** Đường nhỏ chỉ để nhìn, nằm dưới cùng. */
+    private val small = Layer(CLASSES, false)
 
     /** Các đường cùng loại đang nằm trong màn hình, đã đổi sang điểm ảnh. */
     private class Layer(val cls: Int, val link: Boolean) {
@@ -124,6 +126,7 @@ class HudRenderer(private val tiles: MapTiles) {
         // Thu nhỏ nhiều thì bỏ đường nhỏ cho đỡ rối.
         val smallest = when { scale < 0.05f -> Road.PRIMARY; scale < 0.20f -> Road.SECONDARY; scale < 0.30f -> Road.TERTIARY; else -> CLASSES - 1 }
         val dots = scale >= 0.10f
+        val edge = 8f * d // nét vẽ còn lấn vào màn hình dù đường nằm ngoài
         for (l in layers) { l.lineCount = 0; l.dotCount = 0 }
         val near = tiles.around(cam.lat, cam.lon, reach * 1.15 + 300)
         val shrink = (kLon / Geo.M_LAT).toFloat() // xem SceneRoad
@@ -153,6 +156,39 @@ class HudRenderer(private val tiles: MapTiles) {
             }
         }
         val thick = sqrt(scale / 0.95f).coerceIn(0.2f, 1.5f)
+        // Đường nhỏ: một nét mờ, chỉ hiện khi phóng gần.
+        if (scale >= SMALL_FROM) {
+            small.lineCount = 0
+            for (tile in tiles.smallAround(cam.lat, cam.lon, reach * 1.15 + 300)) {
+                val e0 = east(tile.lon0)
+                val n0 = north(tile.lat0)
+                for (k in tile.cells) {
+                    if (e0 + k.maxX * shrink < -reach || e0 + k.minX * shrink > reach || n0 + k.maxY < -reach || n0 + k.minY > reach) continue
+                    var i = 0
+                    for (end in k.ends) {
+                        var e = e0 + k.pts[i] * shrink
+                        var n = n0 + k.pts[i + 1]
+                        var ax = sx(e, n)
+                        var ay = sy(e, n)
+                        i += 2
+                        while (i < end) {
+                            e = e0 + k.pts[i] * shrink
+                            n = n0 + k.pts[i + 1]
+                            i += 2
+                            val bx = sx(e, n)
+                            val by = sy(e, n)
+                            if (i < end && abs(bx - ax) < 2f && abs(by - ay) < 2f) continue
+                            if (max(ax, bx) > -edge && min(ax, bx) < c.width + edge && max(ay, by) > -edge && min(ay, by) < c.height + edge) small.line(ax, ay, bx, by)
+                            ax = bx; ay = by
+                        }
+                    }
+                }
+            }
+            seg.color = t.small; seg.strokeWidth = 3.2f * d * thick
+            seg.strokeCap = if (scale >= 0.6f) Paint.Cap.ROUND else Paint.Cap.BUTT
+            c.drawLines(small.lines, 0, small.lineCount, seg)
+            seg.strokeCap = Paint.Cap.BUTT
+        }
         val casing = 2.5f * d * min(1f, thick / 0.4f)
         for (pass in 0..1) for (n in layers.indices.reversed()) {
             val l = layers[n]
@@ -177,14 +213,14 @@ class HudRenderer(private val tiles: MapTiles) {
             line.alpha = 255
         }
         // Biển sắp gặp vẽ rõ, còn lại chỉ vẽ camera để màn hình không rối.
-        val small = 9f * d * max(0.3f, thick)
+        val mini = 9f * d * max(0.3f, thick)
         fun mark(p: Poi) {
             if (!config.showsCamera(p) || s.upcoming.any { it.poi.key == p.key }) return
             val e = east(p.lon)
             val n = north(p.lat)
             val x = sx(e, n)
             val y = sy(e, n)
-            if (x > -small && y > -small && x < c.width + small && y < c.height + small) camera(c, p, x, y, small, 150)
+            if (x > -mini && y > -mini && x < c.width + mini && y < c.height + mini) camera(c, p, x, y, mini, 150)
         }
         for (tile in near) for (p in tile.cameras) mark(p)
         for (p in userCameras) mark(p)
@@ -384,6 +420,8 @@ class HudRenderer(private val tiles: MapTiles) {
 
     companion object {
         private const val CLASSES = 8
+        /** Cùng mức phóng mà các đường không phải trục chính bắt đầu hiện. */
+        private const val SMALL_FROM = 0.30f
         /** Luồng nền nạp ô bản đồ, dùng chung cho điện thoại và màn hình xe. */
         val loader: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "map").apply { isDaemon = true; priority = Thread.MIN_PRIORITY + 1 } }
     }

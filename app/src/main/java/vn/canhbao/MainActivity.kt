@@ -229,7 +229,7 @@ class MainActivity : Activity(), DriveHub.Listener {
     private fun dataInfo(): String {
         val m = DataStore.manifest ?: return "Chưa có dữ liệu bản đồ"
         val checked = if (prefs.lastCheck == 0L) "chưa kiểm tra lần nào" else SimpleDateFormat("HH:mm dd/MM/yyyy", Locale.ROOT).format(Date(prefs.lastCheck))
-        return "Bản đồ ngày ${m.osmTimestamp.take(10)}: ${m.cameras} camera, ${m.signs} biển, ${m.taggedRoads} đoạn đường có tốc độ theo biển.\nKiểm tra lần cuối: $checked\n${m.attribution}"
+        return "Bản đồ ngày ${m.osmTimestamp.take(10)}: ${m.cameras} camera, ${m.signs} biển, ${m.taggedRoads} đoạn đường có tốc độ theo biển.${DataStore.roadsManifest?.let { "\nĐường nhỏ ngày ${it.osmTimestamp.take(10)}." } ?: ""}\nKiểm tra lần cuối: $checked\n${m.attribution}"
     }
 
     // ---------- Tiện ích ----------

@@ -52,6 +52,7 @@ android {
             // Máy GitHub hay tải lỗi từ Maven Central, nên lấy Android giả lập từ bản sao của Google.
             it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
             it.systemProperty("dataZip", rootProject.file("dist/vn-data.zip").path)
+            it.systemProperty("roadsZip", rootProject.file("dist/vn-roads.zip").path)
             it.systemProperty("shots", layout.buildDirectory.dir("shots").get().asFile.path)
         }
     }

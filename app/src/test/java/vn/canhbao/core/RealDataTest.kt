@@ -34,6 +34,21 @@ class RealDataTest {
         assertTrue("Camera: $cams", cams > 300)
     }
 
+    @Test fun `doc duoc moi o duong nho`() {
+        val f = File(System.getProperty("roadsZip") ?: "")
+        assumeTrue("Chưa có dist/vn-roads.zip", f.exists())
+        var roads = 0
+        ZipFile(f).use { z ->
+            for (e in z.entries()) {
+                val (i, j) = e.name.removePrefix("t/").removeSuffix(".bin").split("_").map { it.toInt() }
+                val t = TileCodec.decodeSmall(i, j, z.getInputStream(e).use { it.readBytes() })
+                roads += t.cells.sumOf { it.ends.size }
+                assertTrue(e.name, t.cells.all { it.minX >= 0 && it.minY >= 0 && it.maxX < 11_140 && it.maxY < 11_140 })
+            }
+        }
+        assertTrue("Đường nhỏ: $roads", roads > 1_400_000)
+    }
+
     /** Phố Hai Bà Trưng, Hà Nội: 6 nút có camera AI trong danh sách công bố nằm liên tiếp trên 1,1 km. */
     @Test fun `lai xe doc pho Hai Ba Trung`() {
         val e = AlertEngine(source())

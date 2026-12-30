@@ -37,9 +37,34 @@ jobs:
           gh release upload data dist/vn-data.zip --clobber
           gh release upload data dist/report.json dist/manifest.json --clobber
 
+  roads:
+    name: Đường nhỏ (mỗi tháng)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - name: Đã tới kỳ chưa
+        id: check
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download data -p roads.json -D old || true
+          node pipeline/roads.mjs due old/roads.json | tee -a "$GITHUB_OUTPUT"
+      - name: Tải, dựng và kiểm tra
+        if: ${{ steps.check.outputs.due == 'true' }}
+        run: node --max-old-space-size=6000 pipeline/roads.mjs
+      - name: Phát hành
+        if: ${{ steps.check.outputs.due == 'true' }}
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view data >/dev/null 2>&1 || gh release create data --title "Dữ liệu bản đồ" --notes "Tự cập nhật mỗi ngày. © OpenStreetMap contributors, ODbL." --latest=false
+          gh release upload data dist/vn-roads.zip --clobber
+          gh release upload data dist/roads.json --clobber
+
   apk:
     name: APK
-    needs: data
+    needs: [data, roads]
     # Dữ liệu lỗi tạm thời vẫn build được bằng bản đã phát hành trước đó.
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
@@ -50,9 +75,10 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           mkdir -p dist app/src/main/assets
-          gh release download data -p vn-data.zip -p manifest.json -D dist
+          gh release download data -p vn-data.zip -p manifest.json -p vn-roads.zip -p roads.json -D dist
           test "$(sha256sum dist/vn-data.zip | cut -d' ' -f1)" = "$(jq -r .sha256 dist/manifest.json)"
-          cp dist/vn-data.zip dist/manifest.json app/src/main/assets/
+          test "$(sha256sum dist/vn-roads.zip | cut -d' ' -f1)" = "$(jq -r .sha256 dist/roads.json)"
+          cp dist/vn-data.zip dist/manifest.json dist/vn-roads.zip dist/roads.json app/src/main/assets/
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v5

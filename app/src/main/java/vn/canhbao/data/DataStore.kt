@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import org.json.JSONObject
 import vn.canhbao.BuildConfig
+import vn.canhbao.core.SmallSource
 import vn.canhbao.core.Tile
 import vn.canhbao.core.TileCodec
 import vn.canhbao.core.TileSource
@@ -29,22 +30,22 @@ data class Manifest(
 }
 
 /**
- * Gói dữ liệu cả nước nằm trong một file ZIP trên máy, đọc từng ô khi cần nên chạy được khi mất mạng.
- * Bản đầu đi kèm APK; bản mới tải về được kiểm mã băm rồi mới thay bản cũ.
+ * Dữ liệu cả nước nằm trong máy, đọc từng ô khi cần nên chạy được khi mất mạng. Có hai gói tách rời:
+ * gói cảnh báo đổi mỗi ngày, và gói đường nhỏ chỉ để vẽ, nặng hơn nên khoảng mỗi tháng mới đổi.
  */
 object DataStore : TileSource {
     private const val TAG = "DataStore"
     private const val SUPPORTED_FORMAT = 1
-    private const val ZIP = "vn-data.zip"
-    private const val MANIFEST = "manifest.json"
 
-    private val lock = Any()
-    private var zip: ZipFile? = null
-    @Volatile var manifest: Manifest? = null
-        private set
-    /** Tăng mỗi khi thay gói dữ liệu, để engine biết mà nạp lại. */
-    @Volatile var generation = 0
-        private set
+    private val alerts = Pack("vn-data.zip", "manifest.json")
+    private val roads = Pack("vn-roads.zip", "roads.json")
+
+    val manifest: Manifest? get() = alerts.manifest
+    val roadsManifest: Manifest? get() = roads.manifest
+    /** Tăng mỗi khi thay gói cảnh báo, để engine biết mà nạp lại. */
+    val generation: Int get() = alerts.generation
+    /** Tăng khi thay bất cứ gói nào, để bản đồ vẽ lại. */
+    val mapGeneration: Int get() = alerts.generation + roads.generation
 
     sealed interface Result {
         data class Updated(val m: Manifest) : Result
@@ -52,79 +53,129 @@ object DataStore : TileSource {
         data class Failed(val message: String) : Result
     }
 
-    fun open(ctx: Context) = synchronized(lock) {
-        if (zip != null) return@synchronized
-        val dir = dir(ctx)
-        try {
-            val bundled = runCatching { ctx.assets.open(MANIFEST).use { Manifest.parse(it.reader().readText()) } }.getOrNull()
-            val local = readManifest(File(dir, MANIFEST))
-            // Cài bản APK mới có dữ liệu mới hơn dữ liệu đã tải thì dùng bản trong APK.
-            if (bundled != null && (local == null || !File(dir, ZIP).exists() || bundled.version > local.version)) {
-                val tmp = File(dir, "$ZIP.tmp")
-                ctx.assets.open(ZIP).use { i -> tmp.outputStream().use { i.copyTo(it) } }
-                replace(dir, tmp, ctx.assets.open(MANIFEST).use { it.reader().readText() })
-            }
-            load(dir)
-        } catch (e: IOException) {
-            Log.e(TAG, "Không mở được dữ liệu", e)
-        }
+    fun open(ctx: Context) {
+        alerts.open(ctx)
+        roads.open(ctx)
     }
 
-    override fun load(latIdx: Int, lonIdx: Int): Tile? = synchronized(lock) {
-        val z = zip ?: return null
-        val e = z.getEntry(TileCodec.tileName(latIdx, lonIdx)) ?: return null
-        try {
-            TileCodec.decode(z.getInputStream(e).use { it.readBytes() })
-        } catch (ex: Exception) {
-            Log.e(TAG, "Ô dữ liệu hỏng: ${e.name}", ex)
-            null
-        }
-    }
+    override fun load(latIdx: Int, lonIdx: Int): Tile? = alerts.read(latIdx, lonIdx) { TileCodec.decode(it) }
 
-    /** Chạy ở luồng nền. */
+    val smallRoads = SmallSource { i, j -> roads.read(i, j) { TileCodec.decodeSmall(i, j, it) } }
+
+    /** Chạy ở luồng nền. Đường nhỏ tải lỗi thì chỉ ghi lại, lần kiểm tra sau thử tiếp: thiếu nó cảnh báo vẫn đủ. */
     fun update(ctx: Context, baseUrl: String = BuildConfig.DATA_URL): Result {
         if (baseUrl.isBlank()) return Result.Failed("Bản cài này chưa được gắn địa chỉ dữ liệu")
-        val dir = dir(ctx)
-        val tmp = File(dir, "$ZIP.download")
-        return try {
-            val text = get("$baseUrl/$MANIFEST").use { it.inputStream.reader().readText() }
-            val m = Manifest.parse(text)
-            when {
-                m.format > SUPPORTED_FORMAT -> Result.Failed("Dữ liệu mới cần phiên bản app mới hơn")
-                manifest?.let { m.version <= it.version } == true -> Result.UpToDate
-                else -> {
-                    val md = MessageDigest.getInstance("SHA-256")
-                    var total = 0L
-                    get("$baseUrl/$ZIP").use { c ->
-                        c.inputStream.use { i ->
-                            tmp.outputStream().use { o ->
-                                val buf = ByteArray(1 shl 16)
-                                while (true) {
-                                    val n = i.read(buf)
-                                    if (n < 0) break
-                                    total += n
-                                    if (total > m.size) throw IOException("Tải về lớn hơn dự kiến")
-                                    md.update(buf, 0, n)
-                                    o.write(buf, 0, n)
-                                }
-                            }
+        val a = alerts.update(ctx, baseUrl)
+        val r = roads.update(ctx, baseUrl)
+        return if (a == Result.UpToDate && r is Result.Updated) r else a
+    }
+
+    /** Một file ZIP các ô kèm file mô tả. Bản đầu đi kèm APK; bản tải về được kiểm mã băm rồi mới thay bản cũ. */
+    private class Pack(private val zipName: String, private val manifestName: String) {
+        private val lock = Any()
+        private var zip: ZipFile? = null
+        @Volatile var manifest: Manifest? = null
+            private set
+        @Volatile var generation = 0
+            private set
+
+        fun open(ctx: Context): Unit = synchronized(lock) {
+            if (zip != null) return@synchronized
+            val dir = dir(ctx)
+            try {
+                val bundled = runCatching { ctx.assets.open(manifestName).use { Manifest.parse(it.reader().readText()) } }.getOrNull()
+                val local = readManifest(File(dir, manifestName))
+                // Cài bản APK mới có dữ liệu mới hơn dữ liệu đã tải thì dùng bản trong APK.
+                if (bundled != null && (local == null || !File(dir, zipName).exists() || bundled.version > local.version)) {
+                    val tmp = File(dir, "$zipName.tmp")
+                    ctx.assets.open(zipName).use { i -> tmp.outputStream().use { i.copyTo(it) } }
+                    replace(dir, tmp, ctx.assets.open(manifestName).use { it.reader().readText() })
+                }
+                load(dir)
+                Log.i(TAG, "$zipName bản ${manifest?.version}")
+            } catch (e: IOException) {
+                Log.e(TAG, "Không mở được $zipName", e)
+            }
+        }
+
+        fun <T> read(latIdx: Int, lonIdx: Int, decode: (ByteArray) -> T): T? {
+            val name = TileCodec.tileName(latIdx, lonIdx)
+            return try {
+                val bytes = synchronized(lock) {
+                    val z = zip ?: return null
+                    val e = z.getEntry(name) ?: return null
+                    z.getInputStream(e).use { it.readBytes() }
+                }
+                decode(bytes)
+            } catch (ex: Exception) {
+                Log.e(TAG, "Ô dữ liệu hỏng: $zipName $name", ex)
+                null
+            }
+        }
+
+        fun update(ctx: Context, baseUrl: String): Result {
+            val dir = dir(ctx)
+            val tmp = File(dir, "$zipName.download")
+            return try {
+                val text = get("$baseUrl/$manifestName").use { it.inputStream.reader().readText() }
+                val m = Manifest.parse(text)
+                when {
+                    m.format > SUPPORTED_FORMAT -> Result.Failed("Dữ liệu mới cần phiên bản app mới hơn")
+                    manifest?.let { m.version <= it.version } == true -> Result.UpToDate
+                    else -> {
+                        download("$baseUrl/$zipName", tmp, m)
+                        synchronized(lock) {
+                            zip?.close(); zip = null
+                            replace(dir, tmp, text)
+                            load(dir)
+                        }
+                        Result.Updated(m)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Cập nhật $zipName lỗi", e)
+                Result.Failed(e.message ?: "Lỗi mạng")
+            } finally {
+                tmp.delete()
+            }
+        }
+
+        private fun download(url: String, to: File, m: Manifest) {
+            val md = MessageDigest.getInstance("SHA-256")
+            var total = 0L
+            get(url).use { c ->
+                c.inputStream.use { i ->
+                    to.outputStream().use { o ->
+                        val buf = ByteArray(1 shl 16)
+                        while (true) {
+                            val n = i.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > m.size) throw IOException("Tải về lớn hơn dự kiến")
+                            md.update(buf, 0, n)
+                            o.write(buf, 0, n)
                         }
                     }
-                    val sha = md.digest().joinToString("") { "%02x".format(it) }
-                    if (sha != m.sha256) throw IOException("Dữ liệu tải về không khớp mã kiểm tra")
-                    synchronized(lock) {
-                        zip?.close(); zip = null
-                        replace(dir, tmp, text)
-                        load(dir)
-                    }
-                    Result.Updated(m)
                 }
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Cập nhật dữ liệu lỗi", e)
-            Result.Failed(e.message ?: "Lỗi mạng")
-        } finally {
-            tmp.delete()
+            val sha = md.digest().joinToString("") { "%02x".format(it) }
+            if (sha != m.sha256) throw IOException("Dữ liệu tải về không khớp mã kiểm tra")
+        }
+
+        /** Xoá manifest trước, ghi lại sau cùng: nếu bị ngắt giữa chừng thì lần sau app nạp lại từ APK thay vì đọc cặp file lệch nhau. */
+        private fun replace(dir: File, newZip: File, manifestText: String) {
+            val mf = File(dir, manifestName)
+            val z = File(dir, zipName)
+            mf.delete()
+            if (z.exists() && !z.delete()) throw IOException("Không thay được dữ liệu cũ")
+            if (!newZip.renameTo(z)) throw IOException("Không lưu được dữ liệu mới")
+            mf.writeText(manifestText)
+        }
+
+        private fun load(dir: File) {
+            zip = ZipFile(File(dir, zipName))
+            manifest = readManifest(File(dir, manifestName))
+            generation++
         }
     }
 
@@ -145,20 +196,4 @@ object DataStore : TileSource {
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "map").apply { mkdirs() }
     private fun readManifest(f: File) = if (f.exists()) runCatching { Manifest.parse(f.readText()) }.getOrNull() else null
-
-    /** Xoá manifest trước, ghi lại sau cùng: nếu bị ngắt giữa chừng thì lần sau app nạp lại từ APK thay vì đọc cặp file lệch nhau. */
-    private fun replace(dir: File, newZip: File, manifestText: String) {
-        val mf = File(dir, MANIFEST)
-        val z = File(dir, ZIP)
-        mf.delete()
-        if (z.exists() && !z.delete()) throw IOException("Không thay được dữ liệu cũ")
-        if (!newZip.renameTo(z)) throw IOException("Không lưu được dữ liệu mới")
-        mf.writeText(manifestText)
-    }
-
-    private fun load(dir: File) {
-        zip = ZipFile(File(dir, ZIP))
-        manifest = readManifest(File(dir, MANIFEST))
-        generation++
-    }
 }

@@ -1,5 +1,6 @@
 package vn.canhbao.core
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
@@ -63,6 +64,36 @@ class MapTilesTest {
         gen = 2
         assertNotSame(a, m.around(21.05, 105.85, 1000.0).single())
         assertEquals(2, loads.size)
+    }
+
+    @Test fun `duong nho chi nap khi can va nap rieng`() {
+        val asked = ArrayList<Pair<Int, Int>>()
+        val tile = SmallTile(21.0, 105.8, emptyList())
+        val m = MapTiles(source, Executor { it.run() }, smallSource = { i, j -> asked += i to j; tile })
+        m.around(21.05, 105.85, 1000.0)
+        assertTrue("Đang xem xa thì không nạp đường nhỏ", asked.isEmpty())
+        assertSame(tile, m.smallAround(21.05, 105.85, 1000.0).single())
+        m.smallAround(21.0501, 105.85, 1000.0)
+        assertEquals(listOf(210 to 1058), asked)
+        assertEquals("Không nạp lại đường lớn", 1, loads.size)
+    }
+
+    /** Chuỗi do encodeSmall trong pipeline/format.mjs ghi ra: hai bên phải hiểu như nhau. */
+    @Test fun `doc o duong nho do pipeline ghi`() {
+        val hex = "565253310202020000c801900302000063fb020103a09c01d08c018f1cd00fc80101"
+        val t = TileCodec.decodeSmall(210, 1058, hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
+        assertEquals(21.0, t.lat0, 1e-9)
+        assertEquals(105.8, t.lon0, 1e-9)
+        val u = 1.1132f
+        assertEquals(2, t.cells.size)
+        // Trong gói ghi vĩ độ trước, còn để vẽ thì x (đông) đứng trước.
+        assertArrayEquals(intArrayOf(4, 8), t.cells[0].ends)
+        assertArrayEquals(floatArrayOf(0f, 0f, 200 * u, 100 * u, 200 * u, 100 * u, 10 * u, 50 * u), t.cells[0].pts, 0.01f)
+        assertArrayEquals(floatArrayOf(9000 * u, 10000 * u, 10000 * u, 8200 * u, 9999 * u, 8300 * u), t.cells[1].pts, 0.01f)
+        assertEquals(9000 * u, t.cells[1].minX, 0.01f)
+        assertEquals(10000 * u, t.cells[1].maxX, 0.01f)
+        assertEquals(8200 * u, t.cells[1].minY, 0.01f)
+        assertEquals(10000 * u, t.cells[1].maxY, 0.01f)
     }
 
     @Test fun `cac o khop mep voi nhau`() {

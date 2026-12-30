@@ -10,7 +10,7 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 
-/** Tự kiểm tra dữ liệu mới mỗi 12 giờ. Mặc định chỉ tải khi có Wi-Fi vì mỗi gói khoảng 13 MB. */
+/** Tự kiểm tra dữ liệu mới mỗi 12 giờ. Mặc định chỉ tải khi có Wi-Fi vì gói cảnh báo khoảng 13 MB, gói đường nhỏ (mỗi tháng một lần) còn nặng hơn. */
 class UpdateWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result {
         DataStore.open(applicationContext)
